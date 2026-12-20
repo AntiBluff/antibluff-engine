@@ -1,0 +1,177 @@
+name: Release AntiBluff Engine
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
+      - ".gitignore"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Explicit semver tag (e.g. v0.2.0). Leave empty to auto-increment."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-engine
+  cancel-in-progress: false
+
+jobs:
+  compute-tag:
+    runs-on: ubuntu-24.04
+    outputs:
+      should_release: ${{ steps.tag.outputs.should_release }}
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next semantic version tag
+        id: tag
+        shell: bash
+        run: |
+          MSG="$(git log -1 --pretty=%B)"
+          if [[ "$MSG" == *"[skip release]"* ]] && [[ "${{ github.event_name }}" != "workflow_dispatch" ]]; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          MANUAL="${{ github.event.inputs.version }}"
+          if [[ -n "$MANUAL" ]]; then
+            NEXT="${MANUAL#v}"
+          else
+            LATEST="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)"
+            if [[ -z "$LATEST" ]]; then
+              NEXT="0.1.0"
+            else
+              CLEAN="${LATEST#v}"
+              IFS='.' read -r MAJOR MINOR PATCH <<< "$CLEAN"
+              if [[ "$MSG" == *"[major]"* ]] || [[ "$MSG" == *"BREAKING CHANGE"* ]]; then
+                MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
+              elif [[ "$MSG" == *"[minor]"* ]] || [[ "$MSG" == feat:* ]] || [[ "$MSG" == feat\(* ]]; then
+                MINOR=$((MINOR + 1)); PATCH=0
+              else
+                PATCH=$((PATCH + 1))
+              fi
+              NEXT="${MAJOR}.${MINOR}.${PATCH}"
+            fi
+          fi
+
+          echo "tag=v${NEXT}" >> "$GITHUB_OUTPUT"
+          echo "version=${NEXT}" >> "$GITHUB_OUTPUT"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: compute-tag
+    if: needs.compute-tag.outputs.should_release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            triple: aarch64-apple-darwin
+          - os: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            triple: x86_64-pc-windows-msvc
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Stamp release version into Cargo.toml
+        shell: bash
+        run: |
+          VER="${{ needs.compute-tag.outputs.version }}"
+          python3 -c "p='Cargo.toml'; s=open(p).read().replace('version = \"0.1.0\"', f'version = \"${VER}\"', 1); open(p,'w').write(s)"
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Build & package (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          cargo build --release -p antibluff-cli
+          mkdir -p dist/pkg
+          cp target/release/antibluff dist/pkg/antibluff
+          chmod +x dist/pkg/antibluff
+          ASSET="antibluff-engine-${{ needs.compute-tag.outputs.version }}-${{ matrix.triple }}.zip"
+          (cd dist/pkg && zip -q "../${ASSET}" antibluff)
+          (cd dist && shasum -a 256 "${ASSET}" > "${ASSET}.sha256")
+
+      - name: Build & package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release -p antibluff-cli
+          New-Item -ItemType Directory -Force -Path dist/pkg | Out-Null
+          Copy-Item target\release\antibluff.exe dist\pkg\antibluff.exe
+          $Asset = "antibluff-engine-${{ needs.compute-tag.outputs.version }}-${{ matrix.triple }}.zip"
+          Compress-Archive -Path "dist\pkg\antibluff.exe" -DestinationPath "dist\$Asset"
+          $Hash = (Get-FileHash "dist\$Asset" -Algorithm SHA256).Hash.ToLower()
+          "$Hash  $Asset" | Out-File -Encoding ascii "dist\$Asset.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.triple }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+
+  publish:
+    needs: [compute-tag, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate combined SHA256SUMS.txt
+        working-directory: release-assets
+        run: sha256sum *.zip > SHA256SUMS.txt
+
+      - name: Create git tag & publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.compute-tag.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse "$TAG" >/dev/null 2>&1; then
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "$TAG"
+          fi
+          gh release create "$TAG" release-assets/* \
+            --title "AntiBluff Engine $TAG" \
+            --generate-notes
+
+      - name: Trigger AntiBluff Desktop App release
+        env:
+          DISPATCH_TOKEN: ${{ secrets.CROSS_REPO_DISPATCH_TOKEN }}
+          TAG: ${{ needs.compute-tag.outputs.tag }}
+        run: |
+          if [[ -n "${DISPATCH_TOKEN}" ]]; then
+            curl -fsSL -X POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${DISPATCH_TOKEN}" \
+              https://api.github.com/repos/AntiBluff/antibluff-desktop-app/dispatches \
+              -d "{\"event_type\":\"engine-updated\",\"client_payload\":{\"engine_tag\":\"${TAG}\"}}"
+          else
+            echo "CROSS_REPO_DISPATCH_TOKEN not configured; skipping cross-repo dispatch."
+          fi

@@ -1,0 +1,29 @@
+[package]
+name = "antibluff-engine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+antibluff-core = { path = "../antibluff-core" }
+antibluff-fetch = { path = "../antibluff-fetch" }
+antibluff-cve = { path = "../antibluff-cve" }
+antibluff-static = { path = "../antibluff-static" }
+antibluff-binary = { path = "../antibluff-binary" }
+antibluff-llm = { path = "../antibluff-llm" }
+antibluff-skills = { path = "../antibluff-skills" }
+anyhow.workspace = true
+chrono.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

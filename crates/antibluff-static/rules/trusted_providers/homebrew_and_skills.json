@@ -1,0 +1,13 @@
+{
+  "homebrew": {
+    "provider": "Homebrew Official Tap & GHCR Bottles",
+    "verified_taps": ["homebrew/core", "homebrew/cask", "homebrew/bundle"],
+    "verified_repo_orgs": ["homebrew"],
+    "trusted_bottle_domains": ["ghcr.io", "pkg-containers.githubusercontent.com", "homebrew.bintray.com", "formulae.brew.sh", "brew.sh"]
+  },
+  "ai_skills": {
+    "provider": "Verified First-Party AI Agent Skill Organizations",
+    "verified_repo_orgs": ["anthropics", "openai", "modelcontextprotocol", "cursor", "getcursor", "vercel", "cloudflare", "google", "microsoft", "aws", "huggingface", "langchain-ai", "llamaindex"],
+    "trusted_domains": ["anthropic.com", "claude.ai", "openai.com", "modelcontextprotocol.io", "cursor.com", "cursor.sh", "vercel.com", "cloudflare.com", "google.com", "microsoft.com", "huggingface.co"]
+  }
+}

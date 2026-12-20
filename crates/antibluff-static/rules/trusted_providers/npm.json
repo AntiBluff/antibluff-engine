@@ -1,0 +1,639 @@
+{
+ "trusted_scopes": [
+  {
+   "provider": "Google",
+   "scopes": [
+    "@google",
+    "@angular",
+    "@firebase",
+    "@grpc",
+    "@google-cloud",
+    "@genkit-ai",
+    "@mediapipe",
+    "@tensorflow"
+   ],
+   "verified_repo_orgs": [
+    "google",
+    "google-labs-code",
+    "googleapis",
+    "googlecloudplatform",
+    "angular",
+    "firebase",
+    "grpc",
+    "tensorflow",
+    "googlechrome",
+    "golang",
+    "ampproject"
+   ],
+   "trusted_domains": [
+    "google.com",
+    "googleapis.com",
+    "storage.googleapis.com",
+    "gstatic.com",
+    "google",
+    "jules.google",
+    "appspot.com",
+    "wombat-dressing-room.appspot.com",
+    "firebase.google.com",
+    "angular.io",
+    "angular.dev",
+    "grpc.io",
+    "tensorflow.org"
+   ]
+  },
+  {
+   "provider": "Microsoft",
+   "scopes": [
+    "@microsoft",
+    "@azure",
+    "@vscode",
+    "@playwright",
+    "@types",
+    "@fluentui",
+    "@rushstack",
+    "@ts-morph"
+   ],
+   "verified_repo_orgs": [
+    "microsoft",
+    "azure",
+    "definitelytyped",
+    "playwright"
+   ],
+   "trusted_domains": [
+    "microsoft.com",
+    "azure.com",
+    "azureedge.net",
+    "playwright.azureedge.net",
+    "visualstudio.com",
+    "vscode.dev",
+    "aka.ms",
+    "msecnd.net",
+    "windows.net"
+   ]
+  },
+  {
+   "provider": "Amazon Web Services",
+   "scopes": [
+    "@aws-sdk",
+    "@aws-crypto",
+    "@aws-amplify",
+    "@aws-cdk",
+    "@smithy"
+   ],
+   "verified_repo_orgs": [
+    "aws",
+    "aws-amplify",
+    "awslabs",
+    "smithy-lang"
+   ],
+   "trusted_domains": [
+    "aws.amazon.com",
+    "amazonaws.com",
+    "cloudfront.net"
+   ]
+  },
+  {
+   "provider": "OpenAI",
+   "scopes": [
+    "@openai"
+   ],
+   "verified_repo_orgs": [
+    "openai"
+   ],
+   "trusted_domains": [
+    "openai.com",
+    "oaistatic.com"
+   ]
+  },
+  {
+   "provider": "Anthropic",
+   "scopes": [
+    "@anthropic-ai"
+   ],
+   "verified_repo_orgs": [
+    "anthropics"
+   ],
+   "trusted_domains": [
+    "anthropic.com",
+    "claude.ai"
+   ]
+  },
+  {
+   "provider": "Cloudflare",
+   "scopes": [
+    "@cloudflare",
+    "@miniflare"
+   ],
+   "verified_repo_orgs": [
+    "cloudflare"
+   ],
+   "trusted_domains": [
+    "cloudflare.com",
+    "workers.cloudflare.com",
+    "pages.dev"
+   ]
+  },
+  {
+   "provider": "Vercel / Next.js",
+   "scopes": [
+    "@vercel",
+    "@next",
+    "@swc",
+    "@turbopack"
+   ],
+   "verified_repo_orgs": [
+    "vercel",
+    "swc-project"
+   ],
+   "trusted_domains": [
+    "vercel.com",
+    "nextjs.org",
+    "swc.rs",
+    "turborepo.org"
+   ]
+  },
+  {
+   "provider": "Meta / React",
+   "scopes": [
+    "@meta",
+    "@facebook",
+    "@react-native",
+    "@docusaurus",
+    "@jest"
+   ],
+   "verified_repo_orgs": [
+    "facebook",
+    "meta",
+    "react-native-community",
+    "jestjs"
+   ],
+   "trusted_domains": [
+    "react.dev",
+    "reactjs.org",
+    "reactnative.dev",
+    "jestjs.io",
+    "fb.com",
+    "meta.com"
+   ]
+  },
+  {
+   "provider": "JavaScript Tooling & Frameworks",
+   "scopes": [
+    "@babel",
+    "@eslint",
+    "@typescript-eslint",
+    "@vuejs",
+    "@sveltejs",
+    "@vitejs",
+    "@rollup",
+    "@puppeteer",
+    "@sentry",
+    "@octokit",
+    "@npmcli",
+    "@yarnpkg",
+    "@pnpm",
+    "@prisma",
+    "@nestjs",
+    "@apollo",
+    "@storybook",
+    "@testing-library",
+    "@tauri-apps",
+    "@electron",
+    "@biomejs",
+    "@esbuild",
+    "@commitlint"
+   ],
+   "verified_repo_orgs": [
+    "babel",
+    "eslint",
+    "typescript-eslint",
+    "vuejs",
+    "sveltejs",
+    "vitejs",
+    "rollup",
+    "puppeteer",
+    "getsentry",
+    "octokit",
+    "npm",
+    "yarnpkg",
+    "pnpm",
+    "prisma",
+    "nestjs",
+    "apollographql",
+    "storybookjs",
+    "testing-library",
+    "tauri-apps",
+    "electron",
+    "biomejs",
+    "evanw",
+    "conventional-changelog"
+   ],
+   "trusted_domains": [
+    "babeljs.io",
+    "eslint.org",
+    "typescript-eslint.io",
+    "vuejs.org",
+    "svelte.dev",
+    "vitejs.dev",
+    "rollupjs.org",
+    "pptr.dev",
+    "sentry.io",
+    "npmjs.com",
+    "yarnpkg.com",
+    "pnpm.io",
+    "prisma.io",
+    "nestjs.com",
+    "apollographql.com",
+    "storybook.js.org",
+    "tauri.app",
+    "electronjs.org",
+    "biomejs.dev",
+    "storage.googleapis.com"
+   ]
+  },
+  {
+   "provider": "Stripe",
+   "scopes": [
+    "@stripe"
+   ],
+   "verified_repo_orgs": [
+    "stripe"
+   ],
+   "trusted_domains": [
+    "stripe.com",
+    "stripecdn.com"
+   ]
+  },
+  {
+   "provider": "Pact Foundation",
+   "scopes": [
+    "@pact-foundation"
+   ],
+   "verified_repo_orgs": [
+    "pact-foundation",
+    "pactflow"
+   ],
+   "trusted_domains": [
+    "pact.io",
+    "pactflow.io"
+   ]
+  },
+  {
+   "provider": "Model Context Protocol",
+   "scopes": [
+    "@modelcontextprotocol"
+   ],
+   "verified_repo_orgs": [
+    "modelcontextprotocol"
+   ],
+   "trusted_domains": [
+    "modelcontextprotocol.io"
+   ]
+  },
+  {
+   "provider": "Pulumi",
+   "scopes": [
+    "@pulumi"
+   ],
+   "verified_repo_orgs": [
+    "pulumi"
+   ],
+   "trusted_domains": [
+    "pulumi.com",
+    "get.pulumi.com",
+    "pulumi.io"
+   ]
+  },
+  {
+   "provider": "PostHog",
+   "scopes": [
+    "@posthog"
+   ],
+   "verified_repo_orgs": [
+    "posthog"
+   ],
+   "trusted_domains": [
+    "posthog.com"
+   ]
+  },
+  {
+   "provider": "Aiden Bai (Million)",
+   "scopes": [],
+   "verified_repo_orgs": [
+    "aidenybai"
+   ],
+   "trusted_domains": [
+    "million.dev"
+   ]
+  }
+ ],
+ "trusted_packages": [
+  {
+   "provider": "Remy Sharp / Nodemon",
+   "name": "nodemon",
+   "verified_repos": [
+    "remy/nodemon"
+   ],
+   "trusted_domains": [
+    "nodemon.io",
+    "opencollective.com"
+   ]
+  },
+  {
+   "provider": "Yarn Package Manager",
+   "name": "yarn",
+   "verified_repos": [
+    "yarnpkg/yarn",
+    "yarnpkg/berry"
+   ],
+   "trusted_domains": [
+    "yarnpkg.com",
+    "registry.yarnpkg.com"
+   ]
+  },
+  {
+   "provider": "Node.js Foundation",
+   "name": "llnode",
+   "verified_repos": [
+    "nodejs/llnode"
+   ],
+   "trusted_domains": [
+    "nodejs.org"
+   ]
+  },
+  {
+   "provider": "Node.js Corepack",
+   "name": "corepack",
+   "verified_repos": [
+    "nodejs/corepack"
+   ],
+   "trusted_domains": [
+    "nodejs.org",
+    "registry.npmjs.org",
+    "yarnpkg.com",
+    "pnpm.io"
+   ]
+  },
+  {
+   "provider": "Node.js node-gyp",
+   "name": "node-gyp",
+   "verified_repos": [
+    "nodejs/node-gyp"
+   ],
+   "trusted_domains": [
+    "nodejs.org"
+   ]
+  },
+  {
+   "provider": "npm CLI",
+   "name": "npm",
+   "verified_repos": [
+    "npm/cli"
+   ],
+   "trusted_domains": [
+    "npmjs.com",
+    "registry.npmjs.org"
+   ]
+  },
+  {
+   "provider": "pnpm Package Manager",
+   "name": "pnpm",
+   "verified_repos": [
+    "pnpm/pnpm"
+   ],
+   "trusted_domains": [
+    "pnpm.io",
+    "registry.npmjs.org"
+   ]
+  },
+  {
+   "provider": "PM2 Process Manager",
+   "name": "pm2",
+   "verified_repos": [
+    "unitech/pm2"
+   ],
+   "trusted_domains": [
+    "pm2.keymetrics.io",
+    "pm2.io"
+   ]
+  },
+  {
+   "provider": "esbuild",
+   "name": "esbuild",
+   "verified_repos": [
+    "evanw/esbuild"
+   ],
+   "trusted_domains": [
+    "esbuild.github.io",
+    "registry.npmjs.org"
+   ]
+  },
+  {
+   "provider": "Webpack",
+   "name": "webpack",
+   "verified_repos": [
+    "webpack/webpack"
+   ],
+   "trusted_domains": [
+    "webpack.js.org"
+   ]
+  },
+  {
+   "provider": "Vite",
+   "name": "vite",
+   "verified_repos": [
+    "vitejs/vite"
+   ],
+   "trusted_domains": [
+    "vitejs.dev",
+    "vite.dev"
+   ]
+  },
+  {
+   "provider": "Microsoft TypeScript",
+   "name": "typescript",
+   "verified_repos": [
+    "microsoft/typescript"
+   ],
+   "trusted_domains": [
+    "typescriptlang.org",
+    "microsoft.com"
+   ]
+  },
+  {
+   "provider": "ESLint",
+   "name": "eslint",
+   "verified_repos": [
+    "eslint/eslint"
+   ],
+   "trusted_domains": [
+    "eslint.org"
+   ]
+  },
+  {
+   "provider": "Prettier",
+   "name": "prettier",
+   "verified_repos": [
+    "prettier/prettier"
+   ],
+   "trusted_domains": [
+    "prettier.io"
+   ]
+  },
+  {
+   "provider": "Google Puppeteer",
+   "name": "puppeteer",
+   "verified_repos": [
+    "puppeteer/puppeteer"
+   ],
+   "trusted_domains": [
+    "pptr.dev",
+    "storage.googleapis.com",
+    "google.com"
+   ]
+  },
+  {
+   "provider": "Google Puppeteer Core",
+   "name": "puppeteer-core",
+   "verified_repos": [
+    "puppeteer/puppeteer"
+   ],
+   "trusted_domains": [
+    "pptr.dev",
+    "storage.googleapis.com",
+    "google.com"
+   ]
+  },
+  {
+   "provider": "Microsoft Playwright",
+   "name": "playwright",
+   "verified_repos": [
+    "microsoft/playwright"
+   ],
+   "trusted_domains": [
+    "playwright.dev",
+    "playwright.azureedge.net",
+    "microsoft.com"
+   ]
+  },
+  {
+   "provider": "Microsoft Playwright Core",
+   "name": "playwright-core",
+   "verified_repos": [
+    "microsoft/playwright"
+   ],
+   "trusted_domains": [
+    "playwright.dev",
+    "playwright.azureedge.net",
+    "microsoft.com"
+   ]
+  },
+  {
+   "provider": "Sharp Image Processing",
+   "name": "sharp",
+   "verified_repos": [
+    "lovell/sharp"
+   ],
+   "trusted_domains": [
+    "sharp.pixelplumbing.com",
+    "github.com"
+   ]
+  },
+  {
+   "provider": "Node SQLite3",
+   "name": "sqlite3",
+   "verified_repos": [
+    "tryghost/node-sqlite3",
+    "mapbox/node-sqlite3"
+   ],
+   "trusted_domains": [
+    "github.com",
+    "mapbox.s3.amazonaws.com"
+   ]
+  },
+  {
+   "provider": "Node Bcrypt",
+   "name": "bcrypt",
+   "verified_repos": [
+    "kelektiv/node.bcrypt.js"
+   ],
+   "trusted_domains": [
+    "github.com"
+   ]
+  },
+  {
+   "provider": "Electron",
+   "name": "electron",
+   "verified_repos": [
+    "electron/electron"
+   ],
+   "trusted_domains": [
+    "electronjs.org",
+    "github.com"
+   ]
+  },
+  {
+   "provider": "fsevents",
+   "name": "fsevents",
+   "verified_repos": [
+    "fsevents/fsevents"
+   ],
+   "trusted_domains": [
+    "github.com"
+   ]
+  },
+  {
+   "provider": "Cypress",
+   "name": "cypress",
+   "verified_repos": [
+    "cypress-io/cypress"
+   ],
+   "trusted_domains": [
+    "cypress.io",
+    "download.cypress.io"
+   ]
+  },
+  {
+   "provider": "Vercel Turborepo",
+   "name": "turbo",
+   "verified_repos": [
+    "vercel/turborepo",
+    "vercel/turbo"
+   ],
+   "trusted_domains": [
+    "turbo.build",
+    "vercel.com"
+   ]
+  },
+  {
+   "provider": "Docker Modem (Apocas)",
+   "name": "docker-modem",
+   "verified_repos": [
+    "apocas/docker-modem"
+   ],
+   "trusted_domains": [
+    "apocas.dev"
+   ]
+  },
+  {
+   "provider": "IPWhois (neutron92)",
+   "name": "ipwhois",
+   "verified_repos": [
+    "neutron92/ipwhois"
+   ],
+   "trusted_domains": [
+    "ipwhois.app"
+   ]
+  },
+  {
+   "provider": "React Grab (Aiden Bai)",
+   "name": "react-grab",
+   "verified_repos": [
+    "aidenybai/react-grab"
+   ],
+   "trusted_domains": [
+    "million.dev"
+   ]
+  }
+ ]
+}

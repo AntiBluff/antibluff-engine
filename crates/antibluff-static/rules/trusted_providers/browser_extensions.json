@@ -1,0 +1,74 @@
+{
+  "trusted_browser_extensions": [
+    {
+      "provider": "Meta React Developer Tools",
+      "chrome_extension_ids": ["fmkadmapgofadopljbjfkapdkoienihi"],
+      "firefox_gecko_ids": ["@react-devtools"],
+      "verified_repo_orgs": ["facebook", "meta"],
+      "trusted_domains": ["react.dev", "reactjs.org", "fb.com"]
+    },
+    {
+      "provider": "Vue.js DevTools",
+      "chrome_extension_ids": ["nhdogjmejiglipccpnnnanhbledajbpd", "ljjemllljcmogpfapbkkighbhhppjdbg"],
+      "firefox_gecko_ids": ["{5caff8cc-3d2e-4110-a88a-003cc85b3858}"],
+      "verified_repo_orgs": ["vuejs"],
+      "trusted_domains": ["vuejs.org", "devtools.vuejs.org"]
+    },
+    {
+      "provider": "Redux DevTools",
+      "chrome_extension_ids": ["lmhkpmbekcpmknklioeibfkpmmfibljd"],
+      "firefox_gecko_ids": ["extension@redux.devtools"],
+      "verified_repo_orgs": ["reduxjs", "zalmoxisus"],
+      "trusted_domains": ["redux.js.org"]
+    },
+    {
+      "provider": "Google Angular DevTools & Lighthouse",
+      "chrome_extension_ids": ["ienfalfjdbdpebioblfackkekamfmbnh", "blipmdconlkpinefehnmjammfjpmpbjk"],
+      "firefox_gecko_ids": [],
+      "verified_repo_orgs": ["angular", "googlechrome", "google"],
+      "trusted_domains": ["angular.io", "angular.dev", "developer.chrome.com", "google.com", "googleapis.com"]
+    },
+    {
+      "provider": "Raymond Hill / uBlock Origin",
+      "chrome_extension_ids": ["cjpalhdlnbpafiamejdnhcphjbkeiagm", "ddkjiahejlhfcafbddmgiahcphecmpfh"],
+      "firefox_gecko_ids": ["uBlock0@raymondhill.net", "uBOLite@raymondhill.net"],
+      "verified_repo_orgs": ["gorhill", "uBlockOrigin"],
+      "trusted_domains": ["gorhill.org", "ublockorigin.com", "easylist.to", "filters.adtidy.org", "github.com", "raw.githubusercontent.com"]
+    },
+    {
+      "provider": "Bitwarden Password Manager",
+      "chrome_extension_ids": ["nngceckbapebfimnlniiiahkandclblb"],
+      "firefox_gecko_ids": ["{446900e4-71c2-419f-a6a7-df9c091e268b}"],
+      "verified_repo_orgs": ["bitwarden"],
+      "trusted_domains": ["bitwarden.com", "bitwarden.eu"]
+    },
+    {
+      "provider": "1Password Password Manager",
+      "chrome_extension_ids": ["aeblfdkhhhdcdjpifhhbdiojplfjncoa"],
+      "firefox_gecko_ids": ["{d634138d-c276-4fc8-924b-40a0ea21d284}"],
+      "verified_repo_orgs": ["1password"],
+      "trusted_domains": ["1password.com", "1password.ca", "1password.eu"]
+    },
+    {
+      "provider": "MetaMask",
+      "chrome_extension_ids": ["nkbihfbeogaeaoehlefnkodbefgpgknn"],
+      "firefox_gecko_ids": ["webextension@metamask.io"],
+      "verified_repo_orgs": ["metamask"],
+      "trusted_domains": ["metamask.io", "infura.io", "consensys.io"]
+    },
+    {
+      "provider": "Tampermonkey",
+      "chrome_extension_ids": ["dhdgffkkebhmkfjojejmpbldmpobfkfo"],
+      "firefox_gecko_ids": ["firefox@tampermonkey.net"],
+      "verified_repo_orgs": ["tampermonkey"],
+      "trusted_domains": ["tampermonkey.net"]
+    },
+    {
+      "provider": "Mozilla Official Add-ons",
+      "chrome_extension_ids": [],
+      "firefox_gecko_ids": ["@mozilla.org", "@mozilla.com", "@shield.mozilla.org", "@pioneer.mozilla.org"],
+      "verified_repo_orgs": ["mozilla", "mozilla-extensions"],
+      "trusted_domains": ["mozilla.org", "mozilla.com", "firefox.com", "addons.mozilla.org"]
+    }
+  ]
+}

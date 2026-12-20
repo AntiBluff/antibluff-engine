@@ -1,0 +1,169 @@
+//! Argument-level taint-flow machinery and dynamic Function-constructor detection.
+
+mod dynamic_fn;
+mod exec_literal;
+
+use regex::Regex;
+use std::sync::OnceLock;
+use tree_sitter::Node;
+
+pub(super) use dynamic_fn::{collect_dynamic_function_invocations, CJS_GLOBAL_PARAM_NAMES};
+pub(super) use exec_literal::exec_calls_all_fixed_literal_commands;
+
+pub(super) fn identifier_tokens(text: &str) -> Vec<String> {
+    static IDENT_RE: OnceLock<Regex> = OnceLock::new();
+    let re = IDENT_RE
+        .get_or_init(|| Regex::new(r"[A-Za-z_$][A-Za-z0-9_$]*").expect("valid identifier regex"));
+    re.find_iter(text).map(|m| m.as_str().to_string()).collect()
+}
+
+pub(super) fn collect_identifiers(node: Node<'_>, src: &[u8], out: &mut Vec<String>) {
+    match node.kind() {
+        "identifier"
+        | "shorthand_property_identifier"
+        | "shorthand_property_identifier_pattern" => {
+            if let Ok(t) = node.utf8_text(src) {
+                out.push(t.to_string());
+            }
+        }
+        _ => {}
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_identifiers(child, src, out);
+    }
+}
+
+pub(super) fn collect_assignments(
+    node: Node<'_>,
+    src: &[u8],
+    out: &mut Vec<(Vec<String>, String)>,
+) {
+    let kind = node.kind();
+    let pair = match kind {
+        "variable_declarator" => (
+            node.child_by_field_name("name"),
+            node.child_by_field_name("value"),
+        ),
+        "assignment_expression" | "assignment" | "augmented_assignment" => (
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ),
+        _ => (None, None),
+    };
+    if let (Some(lhs), Some(rhs)) = pair {
+        let mut names = Vec::new();
+        collect_identifiers(lhs, src, &mut names);
+        if let Ok(rhs_text) = rhs.utf8_text(src) {
+            if !names.is_empty() {
+                out.push((names, rhs_text.to_string()));
+            }
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_assignments(child, src, out);
+    }
+}
+
+pub(super) fn callee_matches_sink(callee: &str, sink_pats: &[&str]) -> bool {
+    let callee = callee.trim();
+    sink_pats.iter().any(|p| {
+        let core = p.trim_start_matches("new ").trim_end_matches('(');
+        if core.is_empty() {
+            return false;
+        }
+        if core.starts_with('.') {
+            callee.ends_with(core)
+        } else {
+            callee == core
+                || callee.ends_with(&format!(".{}", core))
+                || (core.contains('.') && callee.ends_with(core))
+        }
+    })
+}
+
+pub(super) fn visit_sink_calls(
+    node: Node<'_>,
+    src: &[u8],
+    sink_pats: &[&str],
+    on_match: &mut dyn FnMut(Node<'_>),
+) {
+    let kind = node.kind();
+    if matches!(kind, "call_expression" | "call" | "new_expression") {
+        let callee = node
+            .child_by_field_name("function")
+            .or_else(|| node.child_by_field_name("constructor"))
+            .or_else(|| node.child(0));
+        let args = node.child_by_field_name("arguments");
+        if let (Some(c), Some(a)) = (callee, args) {
+            if let Ok(ct) = c.utf8_text(src) {
+                let compact: String = ct.split_whitespace().collect();
+                if callee_matches_sink(&compact, sink_pats) {
+                    on_match(a);
+                }
+            }
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        visit_sink_calls(child, src, sink_pats, on_match);
+    }
+}
+
+/// Whether this file's top level (module scope, outside any function body) provably
+/// executes code: either a call at the start of a (barely indented) line into a function
+/// defined in the same file, or a top-level anonymous IIFE (`(function () {...})()`,
+/// `(async function () {...})()`, `!function(){}()`). The callee's body then runs even
+/// though it is declared inside the file. Used to distinguish import-time beacons from
+/// library API surface.
+pub(super) fn has_toplevel_invocation_of_local_function(source_code: &str) -> bool {
+    static FN_DEF_RE: OnceLock<Regex> = OnceLock::new();
+    static TOPLEVEL_IIFE_RE: OnceLock<Regex> = OnceLock::new();
+    let iife_re = TOPLEVEL_IIFE_RE.get_or_init(|| {
+        Regex::new(r"(?m)^[ \t]{0,2}[!(;]?\s*(?:async\s+)?function\s*\(")
+            .expect("valid toplevel iife regex")
+    });
+    if iife_re.is_match(source_code) {
+        return true;
+    }
+    let def_re = FN_DEF_RE.get_or_init(|| {
+        Regex::new(
+            r#"(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]{2,})\s*\(|(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]{2,})\s*=\s*(?:async\s*)?(?:\(|function)"#,
+        )
+        .expect("valid fn def regex")
+    });
+    let mut defined: Vec<&str> = Vec::new();
+    for caps in def_re.captures_iter(source_code) {
+        if let Some(name) = caps.get(1).or_else(|| caps.get(2)) {
+            defined.push(name.as_str());
+        }
+    }
+    if defined.is_empty() {
+        return false;
+    }
+    for name in defined {
+        // Definitions start with `function`/`const`, so a line beginning directly with
+        // the bare identifier followed by `(` is a call, not the definition itself.
+        if let Ok(re) = Regex::new(&format!(
+            r"(?m)^[ \t]{{0,2}}(?:await\s+)?{}\s*\(",
+            regex::escape(name)
+        )) {
+            if re.is_match(source_code) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether a library-rooted call pattern (`requests.post`, `httpx.get`, ...) occurs in the
+/// expression only as a member of an instance (`self.requests.post`, `this.httpx.get`,
+/// `cls.requests.get`, `parent.requests.post`) — i.e. shadowed by an attribute — rather
+/// than as the module's own call.
+pub(super) fn is_attribute_shadowed_call(expr: &str, pat: &str) -> bool {
+    let base = pat.trim_end_matches('(');
+    ["self.", "this.", "cls.", "parent."]
+        .iter()
+        .any(|pfx| expr.contains(&format!("{}{}", pfx, base)))
+}

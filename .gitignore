@@ -1,0 +1,11 @@
+/target
+cargo-target/
+.env
+*.sarif
+evaluated_samples.json
+evaluated_samples.txt
+ENGINE_AUDIT.md
+/scripts/
+eval100/
+.cursor/
+.DS_Store

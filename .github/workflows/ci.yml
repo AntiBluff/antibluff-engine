@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: macOS
+          - os: ubuntu-24.04
+            name: Linux
+          - os: windows-latest
+            name: Windows
+
+    name: Build & Test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Build release CLI binary
+        run: cargo build --release -p antibluff-cli
+
+      - name: Verify CLI version (Unix)
+        if: runner.os != 'Windows'
+        run: ./target/release/antibluff --version
+
+      - name: Verify CLI version (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\target\release\antibluff.exe --version

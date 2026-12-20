@@ -1,0 +1,29 @@
+[package]
+name = "antibluff-fetch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+antibluff-core = { path = "../antibluff-core" }
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+tracing.workspace = true
+sha2.workspace = true
+semver.workspace = true
+hex.workspace = true
+zip.workspace = true
+tar.workspace = true
+flate2.workspace = true
+walkdir.workspace = true
+regex.workspace = true
+url.workspace = true
+tempfile.workspace = true
+goblin.workspace = true
+chrono.workspace = true
+
+[lints]
+workspace = true

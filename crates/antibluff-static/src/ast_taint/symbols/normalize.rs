@@ -1,0 +1,117 @@
+//! Constant and alias propagation into AST expressions.
+
+use super::collect::SymbolTable;
+use super::fold::fold_and_normalize_syntax;
+use regex::Regex;
+use std::sync::LazyLock;
+
+static WP_INLINE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b[a-zA-Z_$][a-zA-Z0-9_$]*\((\d{1,5})\)\.").expect("valid regex")
+});
+
+/// Propagate file-level string constants (`string_consts`) and module/method aliases (`aliases`)
+/// into `expr`, then run `fold_and_normalize_syntax` to reach a canonical form.
+pub(crate) fn normalize_aliased_expression(expr: &str, sym_table: &SymbolTable) -> String {
+    let mut out = fold_and_normalize_syntax(expr);
+
+    // 0. Substitute Webpack numeric module calls (`r(317).exec` -> `child_process.exec`)
+    if !sym_table.webpack_modules.is_empty() && out.contains('(') {
+        for mod_id in sym_table.webpack_modules.keys() {
+            let pat = format!("({}).", mod_id);
+            if out.contains(&pat) {
+                out = WP_INLINE_RE
+                    .replace_all(&out, |caps: &regex::Captures<'_>| {
+                        if let Some(m) = sym_table.webpack_modules.get(&caps[1]) {
+                            format!("{}.", m)
+                        } else {
+                            caps[0].to_string()
+                        }
+                    })
+                    .into_owned();
+                break;
+            }
+        }
+    }
+
+    // 1. Substitute propagated string constants into template interpolations (`${var}`),
+    //    subscript brackets (`[var]`), function arguments (`(var)`, `, var)`), and concatenations
+    if !sym_table.string_consts.is_empty() {
+        for (var_name, str_val) in &sym_table.string_consts {
+            if !out.contains(var_name.as_str()) {
+                continue;
+            }
+            let quoted = format!("\"{}\"", str_val);
+            let tpl_pat = format!("${{{}}}", var_name);
+            if out.contains(&tpl_pat) {
+                out = out.replace(&tpl_pat, str_val);
+            }
+            let fstr_pat = format!("{{{}}}", var_name);
+            if out.contains(&fstr_pat) {
+                out = out.replace(&fstr_pat, str_val);
+            }
+            let brk_pat = format!("[{}]", var_name);
+            if out.contains(&brk_pat) {
+                out = out.replace(&brk_pat, &format!("[{}]", quoted));
+            }
+            let arg_only = format!("({})", var_name);
+            if out.contains(&arg_only) {
+                out = out.replace(&arg_only, &format!("({})", quoted));
+            }
+            let arg_first = format!("({},", var_name);
+            if out.contains(&arg_first) {
+                out = out.replace(&arg_first, &format!("({},", quoted));
+            }
+            let arg_second = format!(", {})", var_name);
+            if out.contains(&arg_second) {
+                out = out.replace(&arg_second, &format!(", {})", quoted));
+            }
+            let arg_second_tight = format!(",{})", var_name);
+            if out.contains(&arg_second_tight) {
+                out = out.replace(&arg_second_tight, &format!(",{})", quoted));
+            }
+            let lhs_plus = format!("{} +", var_name);
+            if out.contains(&lhs_plus) {
+                out = out.replace(&lhs_plus, &format!("{} +", quoted));
+            }
+            let rhs_plus = format!("+ {}", var_name);
+            if out.contains(&rhs_plus) {
+                out = out.replace(&rhs_plus, &format!("+ {}", quoted));
+            }
+        }
+        if out.contains('`') && !out.contains("${") {
+            out = out.replace('`', "\"");
+        }
+        if (out.contains("f\"") || out.contains("f'")) && !out.contains('{') {
+            out = out.replace("f\"", "\"").replace("f'", "'");
+        }
+        out = fold_and_normalize_syntax(&out);
+    }
+
+    // 2. Substitute module and function aliases (`mod.get` -> `http.get`, `send(...)` -> `http.get(...)`)
+    if !sym_table.aliases.is_empty() {
+        for (alias, canonical) in &sym_table.aliases {
+            if !out.contains(alias.as_str()) {
+                continue;
+            }
+            let dot_prefix = format!("{}.", alias);
+            if let Some(rest) = out.strip_prefix(&dot_prefix) {
+                out = format!("{}.{}", canonical, rest);
+            }
+            let brk_prefix = format!("{}[", alias);
+            if let Some(rest) = out.strip_prefix(&brk_prefix) {
+                out = format!("{}[{}", canonical, rest);
+            }
+            let call_prefix = format!("{}(", alias);
+            if let Some(rest) = out.strip_prefix(&call_prefix) {
+                out = format!("{}({}", canonical, rest);
+            }
+            let getattr_prefix = format!("getattr({},", alias);
+            if out.contains(&getattr_prefix) {
+                out = out.replace(&getattr_prefix, &format!("getattr({},", canonical));
+            }
+        }
+        out = fold_and_normalize_syntax(&out);
+    }
+
+    out
+}

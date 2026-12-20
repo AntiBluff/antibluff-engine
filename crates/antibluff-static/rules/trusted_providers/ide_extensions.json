@@ -1,0 +1,28 @@
+{
+  "trusted_ide_publishers": [
+    {
+      "provider": "Microsoft & GitHub Official VS Code Extensions",
+      "publishers": ["ms-python", "ms-vscode", "ms-toolsai", "ms-dotnettools", "ms-azuretools", "ms-vscode-remote", "ms-playwright", "ms-edgedevtools", "ms-kubernetes-tools", "msjsdiag", "vscjava", "vscode", "github", "visualstudioexptteam"],
+      "verified_repo_orgs": ["microsoft", "github", "azure", "dotnet"],
+      "trusted_domains": ["microsoft.com", "visualstudio.com", "vscode.dev", "github.com", "githubusercontent.com", "azure.com", "azureedge.net", "aka.ms"]
+    },
+    {
+      "provider": "Red Hat Developer Extensions",
+      "publishers": ["redhat"],
+      "verified_repo_orgs": ["redhat-developer", "eclipse", "eclipse-jdtls"],
+      "trusted_domains": ["redhat.com", "eclipse.org", "jboss.org"]
+    },
+    {
+      "provider": "Language & Ecosystem Official Extensions",
+      "publishers": ["golang", "rust-lang", "julialang", "elixir-lsp", "scalameta", "dart-code", "kotlinfw", "charliermarsh", "astro-build", "svelte", "vue", "bradlc", "prisma", "hashicorp", "esbenp", "dbaeumer", "eamodio", "firefox-devtools"],
+      "verified_repo_orgs": ["golang", "rust-lang", "julia-vscode", "elixir-lsp", "scalameta", "dart-code", "fwcd", "astral-sh", "withastro", "sveltejs", "vuejs", "tailwindlabs", "prisma", "hashicorp", "esbenp", "microsoft", "gitkraken", "eamodio", "firefox-devtools"],
+      "trusted_domains": ["go.dev", "golang.org", "rust-lang.org", "julialang.org", "scala-lang.org", "dart.dev", "flutter.dev", "astral.sh", "astro.build", "svelte.dev", "vuejs.org", "tailwindcss.com", "prisma.io", "hashicorp.com", "prettier.io", "eslint.org", "gitkraken.com", "mozilla.org"]
+    },
+    {
+      "provider": "Established Tooling Maintainers",
+      "publishers": ["stylelint", "DavidAnson", "REditorSupport", "eclipse-cdt", "DEVSENSE", "felixfbecker", "saoudrizwan", "qwtel", "Pleiades", "robertpiosik", "yossisa", "antfu", "cweijan"],
+      "verified_repo_orgs": ["stylelint", "davidanson", "reditorsupport", "eclipse-cdt-cloud", "devsense", "xdebug", "cline", "qwtel", "cypher256", "codewebchat", "yossisaadi", "antfu", "cweijan"],
+      "trusted_domains": ["stylelint.io", "devsense.com", "cline.bot", "cwc.dev", "vscode.sqliteviewer.app", "unocss.dev", "antfu.me", "database-client.com"]
+    }
+  ]
+}
