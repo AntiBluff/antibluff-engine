@@ -203,6 +203,98 @@ pub(super) fn append_structural_and_string_findings(
     }
 }
 
+pub(super) fn append_macho_signature_finding(
+    relative_path: &str,
+    parsed: &ParsedBinary,
+    findings: &mut Vec<Finding>,
+) {
+    if !parsed.is_adhoc_signed {
+        return;
+    }
+    findings.push(Finding {
+        rule_id: "BIN-CODESIGN-ADHOC-001".to_string(),
+        title: "Ad-hoc Signed Mach-O Binary (No Developer ID / Team Identifier)".to_string(),
+        description: format!(
+            "Mach-O binary '{}' carries only an ad-hoc code signature (`CS_ADHOC`) with no Apple Developer ID or Team Identifier, so Gatekeeper cannot verify publisher provenance or notarization.",
+            relative_path
+        ),
+        severity: Severity::Low,
+        confidence: Confidence::High,
+        category: ThreatCategory::SuspiciousBinaryCapability,
+        engine: DetectionEngine::GoblinBinary,
+        file_path: Some(relative_path.to_string()),
+        file_kind: None,
+        start_line: None,
+        end_line: None,
+        evidence_snippet: Some(format!("{} (Mach-O, CS_ADHOC=true)", relative_path)),
+        cve_ids: vec![],
+        cwe_ids: vec!["CWE-347".to_string()],
+        remediation: Some(
+            "Verify the binary's SHA-256 against an official release or obtain a Developer ID signed & notarized build."
+                .to_string(),
+        ),
+    });
+}
+
+pub(super) fn append_packaged_runtime_finding(
+    relative_path: &str,
+    bytes: &[u8],
+    findings: &mut Vec<Finding>,
+) {
+    let runtime = detect_packaged_runtime(bytes);
+    let Some(runtime_name) = runtime else {
+        return;
+    };
+    findings.push(Finding {
+        rule_id: "BIN-PACKAGED-RUNTIME-001".to_string(),
+        title: format!("Packaged {} Application Runtime Detected", runtime_name),
+        description: format!(
+            "Native binary '{}' embeds a {} runtime payload. Application logic resides in the embedded bytecode/bundle rather than native machine code, so standard Mach-O/ELF import triage and Ghidra decompilation primarily inspect the runtime itself.",
+            relative_path, runtime_name
+        ),
+        severity: Severity::Low,
+        confidence: Confidence::High,
+        category: ThreatCategory::SuspiciousBinaryCapability,
+        engine: DetectionEngine::GoblinBinary,
+        file_path: Some(relative_path.to_string()),
+        file_kind: None,
+        start_line: None,
+        end_line: None,
+        evidence_snippet: Some(format!("runtime={}", runtime_name)),
+        cve_ids: vec![],
+        cwe_ids: vec![],
+        remediation: Some(
+            "Inspect the embedded application bytecode, constant pool, or snapshot payload directly rather than relying solely on native binary triage."
+                .to_string(),
+        ),
+    });
+}
+
+pub(super) fn detect_packaged_runtime(bytes: &[u8]) -> Option<&'static str> {
+    if contains_bytes(bytes, b"NODE_SEA_BLOB") {
+        Some("Node.js SEA")
+    } else if contains_bytes(bytes, b"PAYLOAD_POSITION") && contains_bytes(bytes, b"/snapshot/") {
+        Some("Node.js pkg (V8 bytecode)")
+    } else if contains_bytes(bytes, b"/__bun") || contains_bytes(bytes, b"---- Bun! ----") {
+        Some("Bun standalone")
+    } else if contains_bytes(bytes, b"MEI\x0c\x0b\x0a\x0b\x0e")
+        && contains_bytes(bytes, b"PyInstaller")
+    {
+        Some("PyInstaller")
+    } else {
+        None
+    }
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return false;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
 fn is_standard_section_name(section_name: &str) -> bool {
     let n = section_name.trim_start_matches('\0');
     let n = n.split(':').next_back().unwrap_or(n);

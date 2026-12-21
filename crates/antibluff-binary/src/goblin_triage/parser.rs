@@ -8,6 +8,7 @@ pub(super) struct ParsedBinary {
     pub architectures: Vec<String>,
     pub is_stripped: bool,
     pub has_rwx_segments: bool,
+    pub is_adhoc_signed: bool,
     pub max_section_entropy: f64,
     pub max_entropy_section_name: String,
     pub imports: BTreeSet<String>,
@@ -19,6 +20,7 @@ pub(super) fn parse_binary(bytes: &[u8]) -> Result<ParsedBinary> {
         architectures: Vec::new(),
         is_stripped: false,
         has_rwx_segments: false,
+        is_adhoc_signed: false,
         max_section_entropy: 0.0,
         max_entropy_section_name: String::new(),
         imports: BTreeSet::new(),
@@ -28,13 +30,13 @@ pub(super) fn parse_binary(bytes: &[u8]) -> Result<ParsedBinary> {
         Object::Mach(mach) => match mach {
             Mach::Binary(macho) => {
                 parsed.format = "Mach-O".to_string();
-                inspect_macho(&macho, &mut parsed);
+                inspect_macho(&macho, bytes, &mut parsed);
             }
             Mach::Fat(fat) => {
                 parsed.format = "Mach-O Universal (Fat)".to_string();
                 for idx in 0..fat.narches {
                     if let Ok(SingleArch::MachO(macho)) = fat.get(idx) {
-                        inspect_macho(&macho, &mut parsed);
+                        inspect_macho(&macho, bytes, &mut parsed);
                     }
                 }
             }
@@ -47,12 +49,20 @@ pub(super) fn parse_binary(bytes: &[u8]) -> Result<ParsedBinary> {
     Ok(parsed)
 }
 
-fn inspect_macho(macho: &goblin::mach::MachO<'_>, parsed: &mut ParsedBinary) {
+fn inspect_macho(macho: &goblin::mach::MachO<'_>, bytes: &[u8], parsed: &mut ParsedBinary) {
     let arch_name = get_arch_name_from_types(macho.header.cputype(), macho.header.cpusubtype())
         .unwrap_or("macho_unknown")
         .to_string();
     if !parsed.architectures.contains(&arch_name) {
         parsed.architectures.push(arch_name);
+    }
+
+    if let Some((sig_off, sig_size)) = find_macho_code_signature(macho) {
+        let start = sig_off as usize;
+        let end = start.saturating_add(sig_size as usize);
+        if end <= bytes.len() && is_superblob_adhoc(&bytes[start..end]) {
+            parsed.is_adhoc_signed = true;
+        }
     }
 
     if let Ok(imps) = macho.imports() {
@@ -94,6 +104,59 @@ fn inspect_macho(macho: &goblin::mach::MachO<'_>, parsed: &mut ParsedBinary) {
             }
         }
     }
+}
+
+fn find_macho_code_signature(macho: &goblin::mach::MachO<'_>) -> Option<(u32, u32)> {
+    use goblin::mach::load_command::CommandVariant;
+    for lc in &macho.load_commands {
+        if let CommandVariant::CodeSignature(cs) = lc.command {
+            return Some((cs.dataoff, cs.datasize));
+        }
+    }
+    None
+}
+
+/// Check whether a Mach-O embedded signature SuperBlob contains a CodeDirectory with `CS_ADHOC` (0x2).
+fn is_superblob_adhoc(sig: &[u8]) -> bool {
+    const CSMAGIC_EMBEDDED_SIGNATURE: u32 = 0xfade_0cc0;
+    const CSMAGIC_CODEDIRECTORY: u32 = 0xfade_0c02;
+    const CS_ADHOC: u32 = 0x2;
+
+    if sig.len() < 12 {
+        return false;
+    }
+    let magic = u32::from_be_bytes([sig[0], sig[1], sig[2], sig[3]]);
+    if magic != CSMAGIC_EMBEDDED_SIGNATURE {
+        return false;
+    }
+    let count = u32::from_be_bytes([sig[8], sig[9], sig[10], sig[11]]) as usize;
+    let index_end = 12usize.saturating_add(count.saturating_mul(8));
+    if index_end > sig.len() {
+        return false;
+    }
+    for i in 0..count {
+        let base = 12 + i * 8;
+        let offset = u32::from_be_bytes([sig[base + 4], sig[base + 5], sig[base + 6], sig[base + 7]])
+            as usize;
+        if offset.saturating_add(16) <= sig.len() {
+            let blob_magic = u32::from_be_bytes([
+                sig[offset],
+                sig[offset + 1],
+                sig[offset + 2],
+                sig[offset + 3],
+            ]);
+            if blob_magic == CSMAGIC_CODEDIRECTORY {
+                let flags = u32::from_be_bytes([
+                    sig[offset + 12],
+                    sig[offset + 13],
+                    sig[offset + 14],
+                    sig[offset + 15],
+                ]);
+                return (flags & CS_ADHOC) != 0;
+            }
+        }
+    }
+    false
 }
 
 fn inspect_elf(elf: &goblin::elf::Elf<'_>, bytes: &[u8], parsed: &mut ParsedBinary) {

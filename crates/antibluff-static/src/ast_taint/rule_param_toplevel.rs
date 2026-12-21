@@ -123,6 +123,7 @@ pub(super) fn evaluate_toplevel_exec_rule(
                 && !is_playwright_launch_sink(s)
                 && *s != "Function("
                 && *s != "new Function("
+                && *s != "location.href"
                 && !s.starts_with("createElement(")
                 && (!s.starts_with("external_endpoint(") || is_suspicious_or_c2_endpoint(s))
         })

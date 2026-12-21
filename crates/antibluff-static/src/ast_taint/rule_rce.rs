@@ -78,6 +78,7 @@ pub(super) fn evaluate_rce_rule(ctx: &ScopeCtx<'_>, out: &mut AstAnalysisOutput)
         !s.starts_with("vector_sim:")
             && !s.starts_with("external_endpoint(")
             && !is_address_lookup(s)
+            && *s != "location.href"
             && ((*s != "socket.socket("
                 && *s != ".connect(("
                 && *s != "net.createConnection"
@@ -183,5 +184,44 @@ pub(super) fn evaluate_rce_rule(ctx: &ScopeCtx<'_>, out: &mut AstAnalysisOutput)
         return false;
     }
 
+    // Standard browser-extension MV3 content scripts inject a packaged helper script via
+    // `document.createElement("script")` with `.src = chrome.runtime.getURL("<literal>")`.
+    // When there is no decode/network/fs/suspicious-endpoint signal and no other exec sink,
+    // this is a benign extension bridge, not remote code execution.
+    if is_safe_extension_local_script_injection(ctx, &filtered_rce_sinks, has_real_net_for_rce) {
+        return false;
+    }
+
     grade_and_emit_rce(ctx, filtered_rce_sinks, has_real_net_for_rce, out)
+}
+
+fn is_safe_extension_local_script_injection(
+    ctx: &ScopeCtx<'_>,
+    filtered_rce_sinks: &[String],
+    has_real_net_for_rce: bool,
+) -> bool {
+    let f = ctx.file;
+    if f.is_install_or_hook || ctx.has_suspicious_endpoint || has_real_net_for_rce {
+        return false;
+    }
+    let only_create_script = filtered_rce_sinks
+        .iter()
+        .all(|s| s.starts_with("createElement(\"script") || s.starts_with("createElement('script"));
+    if !only_create_script {
+        return false;
+    }
+    let has_other_decode = ctx
+        .signals
+        .transforms_decode
+        .iter()
+        .any(|t| !t.starts_with("createElement(") && !t.starts_with("vector_sim:"));
+    if has_other_decode || !ctx.signals.fs_mutations.is_empty() {
+        return false;
+    }
+    let src = f.source_code;
+    (src.contains("chrome.runtime.getURL(") || src.contains("browser.runtime.getURL("))
+        && !src.contains("eval(")
+        && !src.contains("new Function(")
+        && !src.contains("http://")
+        && !src.contains("https://")
 }

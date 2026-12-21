@@ -28,6 +28,10 @@ pub fn triage_binary(relative_path: &str, bytes: &[u8]) -> Result<GoblinTriageRe
     // Detect extension-masquerading native binaries (e.g., Windows PE DLL `num2words/_build.py` disguised with `.py` extension)
     findings::append_masquerade_finding(relative_path, &parsed, bytes.len(), &mut findings);
 
+    // Flag ad-hoc signed Mach-O binaries and packaged JS/Python runtimes (pkg, Node SEA, Bun, PyInstaller)
+    findings::append_macho_signature_finding(relative_path, &parsed, &mut findings);
+    findings::append_packaged_runtime_finding(relative_path, bytes, &mut findings);
+
     // Inspect embedded compressed streams (Zlib / Gzip / Cython CYTHON_COMPRESS_STRINGS / Bzip2 / XZ / Zstd / ZIP overlays)
     // and byte-shifted / XOR-encoded URLs inside native binaries (.so, .pyd, .node, .dll, .dylib, ELF/PE/Mach-O).
     let mut compressed_out = compressed::inspect_embedded_compressed_and_shifted_streams(
@@ -58,7 +62,9 @@ pub fn triage_binary(relative_path: &str, bytes: &[u8]) -> Result<GoblinTriageRe
         &mut findings,
     );
 
-    let should_escalate_to_ghidra = !findings.is_empty()
+    let should_escalate_to_ghidra = findings
+        .iter()
+        .any(|f| f.severity >= antibluff_core::Severity::Medium)
         || (classified.has_exec_import && classified.has_net_import)
         || parsed.has_rwx_segments
         || has_high_risk_strings;
@@ -128,5 +134,27 @@ fn build_fallback_forensic_slice(
             suspicious_strings.len(),
             suspicious_strings.iter().take(15).collect::<Vec<_>>()
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::findings::detect_packaged_runtime;
+
+    #[test]
+    fn detects_packaged_runtime_markers() {
+        assert_eq!(
+            detect_packaged_runtime(b"header PAYLOAD_POSITION /snapshot/app/index.js tail"),
+            Some("Node.js pkg (V8 bytecode)")
+        );
+        assert_eq!(
+            detect_packaged_runtime(b"__TEXT NODE_SEA_BLOB data"),
+            Some("Node.js SEA")
+        );
+        assert_eq!(
+            detect_packaged_runtime(b"binary ---- Bun! ---- payload"),
+            Some("Bun standalone")
+        );
+        assert_eq!(detect_packaged_runtime(b"plain native binary"), None);
     }
 }
