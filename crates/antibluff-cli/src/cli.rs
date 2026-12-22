@@ -97,7 +97,7 @@ pub struct ScanArgs {
     #[arg(long)]
     pub llm_url: Option<String>,
 
-    /// Generative auditor API key (overrides SARVAM_API_KEY)
+    /// Generative auditor API key (overrides LLM_API_KEY and SARVAM_API_KEY)
     #[arg(long)]
     pub llm_key: Option<String>,
 
