@@ -1,0 +1,96 @@
+{
+  "generated_at": "2026-12-22T20:14:59.661707+00:00",
+  "benign": {
+    "total_benign": 10500,
+    "per_ecosystem": {
+      "npm": 4600,
+      "pypi": 4100,
+      "vscode": 600,
+      "obsidian": 400,
+      "brew": 400,
+      "raycast": 100,
+      "nvim": 100,
+      "omz": 100,
+      "comfyui": 100
+    },
+    "datadog_excluded_count": 28,
+    "datadog_excluded_sample": [
+      "npm:debug",
+      "npm:ansi-styles",
+      "npm:ansi-regex",
+      "npm:wrap-ansi",
+      "npm:color-name",
+      "npm:color-convert",
+      "npm:is-arrayish",
+      "npm:slice-ansi",
+      "npm:axios",
+      "npm:error-ex",
+      "npm:napi-postinstall",
+      "npm:eslint-config-prettier",
+      "npm:synckit",
+      "npm:supports-hyperlinks",
+      "npm:@pkgr/core",
+      "npm:@posthog/core",
+      "npm:simple-swizzle",
+      "npm:eslint-plugin-prettier",
+      "npm:posthog-js",
+      "npm:posthog-node",
+      "npm:has-ansi",
+      "npm:chalk-template",
+      "npm:@rspack/core",
+      "npm:@nx/devkit",
+      "pypi:litellm"
+    ],
+    "osv_mal_excluded_count": 36,
+    "osv_mal_excluded_sample": [
+      "npm:strip-ansi",
+      "npm:supports-color",
+      "npm:chalk",
+      "npm:keyv",
+      "npm:file-entry-cache",
+      "npm:flat-cache",
+      "npm:color-string",
+      "npm:color",
+      "npm:react-hook-form",
+      "npm:@cacheable/utils",
+      "npm:cacheable",
+      "npm:@cacheable/memory",
+      "npm:@keyv/bigmap",
+      "npm:cacheable-request",
+      "npm:fsevents",
+      "npm:@tanstack/router-core",
+      "npm:@tanstack/history",
+      "npm:@tanstack/react-router",
+      "npm:@tanstack/router-generator",
+      "npm:@tanstack/router-plugin",
+      "npm:@tanstack/router-utils",
+      "npm:@tanstack/virtual-file-routes",
+      "npm:@tanstack/start-plugin-core",
+      "npm:@tanstack/start-client-core",
+      "npm:@tanstack/start-server-core"
+    ]
+  },
+  "malicious": {
+    "total_malicious": 1251,
+    "dataset_repo": "DataDog/malicious-software-packages-dataset",
+    "dataset_sha": "82276012b3271668783ff47c3296138b3241a491",
+    "by_category": {
+      "compromised_lib": 454,
+      "malicious_intent": 797
+    },
+    "by_ecosystem": {
+      "pypi": 251,
+      "npm": 1000
+    }
+  },
+  "files": {
+    "benign_manifest.jsonl": {
+      "rows": 10500,
+      "sha256": "be3f6286043621b117c75885e922d92a6d8d70c6a7de6c9a852325fce0e93b68"
+    },
+    "malicious_manifest.jsonl": {
+      "rows": 1251,
+      "sha256": "4e0eed3fe609c98d859c2ee60c8028aa276afd514c69cb63f8700f4ef2492095"
+    }
+  }
+}

@@ -7,5 +7,8 @@ evaluated_samples.txt
 ENGINE_AUDIT.md
 /scripts/
 eval100/
+evals/benign10k/workdir/
+evals/benign10k/cache/
+evals/benign10k/__pycache__/
 .cursor/
 .DS_Store
