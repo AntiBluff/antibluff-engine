@@ -106,6 +106,8 @@ pub fn pipeline_with_protocol(
             temperature: 0.0,
             concurrency: 4,
             max_slices: 6,
+            part_chars: antibluff_llm::jev::questions::PART_CHARS,
+            max_parts: antibluff_llm::jev::questions::MAX_PARTS,
             sweep_budget_chars: 600_000,
             timeout_secs: 20,
             round_timeout_secs: 60,

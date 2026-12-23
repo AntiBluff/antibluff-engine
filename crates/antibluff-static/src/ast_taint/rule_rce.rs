@@ -3,8 +3,8 @@
 use super::rule_rce_grade::grade_and_emit_rce;
 use super::scope_rules::ScopeCtx;
 use super::{
-    has_argument_level_flow, is_address_lookup, is_host_fingerprint_source, AstAnalysisOutput,
-    DECODE_SOURCE_PATTERNS, NETWORK_SINK_PATTERNS,
+    has_argument_level_flow, is_address_lookup, is_dist_or_bundle_path, is_host_fingerprint_source,
+    AstAnalysisOutput, DECODE_SOURCE_PATTERNS, NETWORK_SINK_PATTERNS,
 };
 
 pub(super) fn evaluate_rce_rule(ctx: &ScopeCtx<'_>, out: &mut AstAnalysisOutput) -> bool {
@@ -94,7 +94,7 @@ pub(super) fn evaluate_rce_rule(ctx: &ScopeCtx<'_>, out: &mut AstAnalysisOutput)
         .filter(|s| {
             if matches!(
                 s.as_str(),
-                "__import__(" | "ctypes.windll" | "ctypes.WinDLL" | "ctypes.cdll"
+                "__import__(" | "ctypes.windll" | "ctypes.WinDLL" | "ctypes.cdll" | "ctypes.CDLL"
             ) {
                 f.is_install_or_hook || ctx.has_suspicious_endpoint || f.source_code.len() <= 1024
             } else if s.starts_with("createElement(") {
@@ -103,6 +103,9 @@ pub(super) fn evaluate_rce_rule(ctx: &ScopeCtx<'_>, out: &mut AstAnalysisOutput)
                         && !f.lower_path.contains("/vendor/")
                         && !f.lower_path.contains("/third-party/"))
                     || f.source_code.len() <= 1024
+                    || (f.relative_path.contains("#inline_script_")
+                        && f.source_code.len() <= 4096
+                        && !signals.hardcoded_external_endpoints.is_empty())
             } else {
                 true
             }
@@ -113,7 +116,12 @@ pub(super) fn evaluate_rce_rule(ctx: &ScopeCtx<'_>, out: &mut AstAnalysisOutput)
     let has_dynamic_eval_or_obf_sink = filtered_rce_sinks.iter().any(|s| {
         matches!(
             s.as_str(),
-            "eval(" | "exec(" | "new Function(" | "Function(" | "computed_subscript_call"
+            "eval("
+                | "exec("
+                | "new Function("
+                | "Function("
+                | "._compile("
+                | "computed_subscript_call"
         ) || s.starts_with("vm.runIn")
             || s.starts_with("reflection_call(")
             || s.starts_with("dynamic_import(")
@@ -162,11 +170,15 @@ pub(super) fn evaluate_rce_rule(ctx: &ScopeCtx<'_>, out: &mut AstAnalysisOutput)
             })
         });
 
+    let is_compact_non_bundle_fn_scope = !ctx.aggregated_whole_file
+        && !is_dist_or_bundle_path(f.relative_path)
+        && ctx.end_line.saturating_sub(ctx.start_line) <= 120;
     let allow_rce_in_scope = f.is_install_or_hook
         || ctx.has_suspicious_endpoint
         || f.source_code.len() <= 8192
         || (has_rce_env_source && f.source_code.len() <= 45_000)
-        || (has_dynamic_eval_or_obf_sink && f.source_code.len() <= 24_576);
+        || (has_dynamic_eval_or_obf_sink
+            && (f.source_code.len() <= 24_576 || is_compact_non_bundle_fn_scope));
 
     if !((has_rce_decode
         || (has_real_net_for_rce

@@ -114,21 +114,37 @@ pub(super) fn detect_js_composites(
             ThreatCategory::CredentialExfiltration,
         ));
     }
+    let accesses_privileged_host_dir = source_code.contains("'/opt'")
+        || source_code.contains("\"/opt\"")
+        || source_code.contains("'/opt/")
+        || source_code.contains("\"/opt/")
+        || source_code.contains("'/root'")
+        || source_code.contains("\"/root\"")
+        || source_code.contains("'/root/")
+        || source_code.contains("\"/root/")
+        || source_code.contains("'/etc/'")
+        || source_code.contains("\"/etc/\"");
     if source_code.len() <= 8192
-        && (source_code.contains("readdirSync(") || source_code.contains("fs.readdir("))
-        && (source_code.contains("readFileSync(") || source_code.contains("fs.readFile("))
-        && (source_code.contains("'/opt'")
-            || source_code.contains("\"/opt\"")
-            || source_code.contains("'/opt/")
-            || source_code.contains("\"/opt/")
-            || source_code.contains("'/root'")
-            || source_code.contains("\"/root\"")
-            || source_code.contains("'/etc/'")
-            || source_code.contains("\"/etc/\""))
+        && accesses_privileged_host_dir
+        && (((source_code.contains("readdirSync(") || source_code.contains("fs.readdir("))
+            && (source_code.contains("readFileSync(") || source_code.contains("fs.readFile(")))
+            || (source_code.len() <= 2048
+                && (source_code.contains("readFileSync(") || source_code.contains("fs.readFile("))
+                && (source_code.contains("'/opt/")
+                    || source_code.contains("\"/opt/")
+                    || source_code.contains("'/root/")
+                    || source_code.contains("\"/root/")))
+            || (source_code.len() <= 4096
+                && (source_code.contains("readdirSync(")
+                    || source_code.contains("fs.readdir(")
+                    || source_code.contains("readFileSync(")
+                    || source_code.contains("fs.readFile("))
+                && (source_code.contains("express(") || source_code.contains("createServer("))
+                && source_code.contains(".listen(")))
     {
         js_composites.push((
-            "Recursive Host-Root Directory File Harvester",
-            "Walks privileged/system host directories (`/opt`, `/root`, `/etc`) and reads file contents for harvesting.",
+            "Host-Root Directory File Harvester or Directory-Listing Backdoor Server",
+            "Reads or exposes privileged host directories (`/opt`, `/root`, `/etc`) from a compact module.",
             Severity::High,
             Confidence::Medium,
             ThreatCategory::CredentialExfiltration,

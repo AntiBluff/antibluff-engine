@@ -1,6 +1,6 @@
 //! Protocol selection and environment-driven configuration for Jev.
 
-use super::super::questions::JevQuestionArrangement;
+use super::super::questions::{JevQuestionArrangement, MAX_PARTS, PART_CHARS};
 pub(crate) use crate::auditor::is_loopback;
 use crate::auditor::non_empty_env as env;
 use crate::prompts::{ContextTextOverrides, JevQuestionOverrides};
@@ -56,6 +56,10 @@ pub struct JevConfig {
     pub concurrency: usize,
     /// Slices sent in the first round, picked as the generative auditor picks its own.
     pub max_slices: usize,
+    /// Maximum characters per code part sent in one Jev request (default `PART_CHARS` = 6000).
+    pub part_chars: usize,
+    /// Maximum parts sent per unit (default `MAX_PARTS` = 100).
+    pub max_parts: usize,
     /// Characters of unsliced files sent per package in the second round. 0 turns it off.
     pub sweep_budget_chars: usize,
     pub timeout_secs: u64,
@@ -91,6 +95,8 @@ impl JevConfig {
             temperature: 0.0,
             concurrency: 1,
             max_slices: 0,
+            part_chars: PART_CHARS,
+            max_parts: MAX_PARTS,
             sweep_budget_chars: 0,
             timeout_secs: 60,
             round_timeout_secs: 300,
@@ -172,6 +178,12 @@ impl JevConfig {
                 .or_else(|| number("LLM_MAX_SLICES"))
                 .or_else(|| number("ANTIBLUFF_LLM_MAX_SLICES"))
                 .unwrap_or(6) as usize,
+            part_chars: number("JEV_PART_CHARS")
+                .map(|n| (n as usize).max(400))
+                .unwrap_or(PART_CHARS),
+            max_parts: number("JEV_MAX_PARTS")
+                .map(|n| (n as usize).max(2))
+                .unwrap_or(MAX_PARTS),
             sweep_budget_chars: number("JEV_SWEEP_BUDGET_CHARS").unwrap_or(600_000) as usize,
             timeout_secs: number("JEV_TIMEOUT_SECS").unwrap_or(90).max(1),
             round_timeout_secs: number("JEV_ROUND_TIMEOUT_SECS").unwrap_or(300).max(1),

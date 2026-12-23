@@ -1,6 +1,6 @@
 //! Explicit settings constructor and builder methods for [`JevConfig`].
 
-use super::super::questions::JevQuestionArrangement;
+use super::super::questions::{JevQuestionArrangement, MAX_PARTS, PART_CHARS};
 use super::config::{
     JevConfig, JevProtocol, DEFAULT_BASE_URL, DEFAULT_CHAT_BASE_URL, DEFAULT_MODEL,
 };
@@ -58,6 +58,8 @@ impl JevConfig {
             },
             concurrency: concurrency.max(1),
             max_slices,
+            part_chars: PART_CHARS,
+            max_parts: MAX_PARTS,
             sweep_budget_chars,
             timeout_secs: timeout_secs.max(1),
             round_timeout_secs: round_timeout_secs.max(1),
@@ -121,6 +123,12 @@ impl JevConfig {
     /// Attach overrides for the context prose the package facts are built from.
     pub fn with_context(mut self, context: ContextTextOverrides) -> Self {
         self.context = context;
+        self
+    }
+
+    /// Override the maximum character count per code chunk sent to Jev (clamped to `>= 400`).
+    pub fn with_part_chars(mut self, part_chars: usize) -> Self {
+        self.part_chars = part_chars.max(400);
         self
     }
 }

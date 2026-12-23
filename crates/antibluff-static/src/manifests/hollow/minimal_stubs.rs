@@ -18,7 +18,7 @@ pub(super) fn inspect_minimal_deliverable_stubs(
         .any(|f| f.relative_path.ends_with(".d.ts"));
     let has_license_file = non_meta_files
         .iter()
-        .any(|f| f.relative_path.to_ascii_lowercase().contains("license"));
+        .any(|f| f.relative_path.to_ascii_lowercase().contains("license") && f.size_bytes > 0);
     let has_large_json_db = non_meta_files.iter().any(|f| {
         f.relative_path.ends_with(".json")
             && !f.relative_path.ends_with("package.json")
@@ -31,7 +31,12 @@ pub(super) fn inspect_minimal_deliverable_stubs(
         .collect();
     let deliverable_bytes: u64 = deliverable_code_files.iter().map(|f| f.size_bytes).sum();
 
-    if !out.findings.is_empty()
+    let already_graded_hollow = out
+        .findings
+        .iter()
+        .any(|f| f.rule_id == "MANIFEST-HOLLOW-PKG-001");
+
+    if already_graded_hollow
         || deliverable_code_files.is_empty()
         || deliverable_code_files.len() > 3
         || has_any_types

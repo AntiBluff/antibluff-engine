@@ -8,6 +8,7 @@ AntiBluff is evaluated strictly on report verdicts (`BLOCKED = {SUSPICIOUS, MALI
 - **`eval100/final500/analyze.py` & `eval100/fresh1000/analyze.py`:** Print confusion matrices, per-cohort breakdowns, summed per-stage timings, per-target total scan time percentiles (`min`/`p50`/`p90`/`p99`/`max`), and FP/FN lists (pass the target run directory argument; default path is `eval100/results/fresh500_full`).
 - **`eval100/fresh1000/probe.py`:** Replays dumped Jev requests (`ANTIBLUFF_JEV_DUMP_DIR`) against the Jev API under controlled context variants to measure score sensitivity. Auxiliary cohort scripts include `eval100/run_cmp.sh`, `eval100/select_targets.py`, and `eval100/fresh1000/facts.py`.
 - **`antibluff bench-corpus`:** Runs deterministic scans (`--osv`, `--llm`, `--ghidra`, and `--force-refresh` off by default; `enable_registry_metadata` stays `true` and gracefully falls back when offline) and diffs `equivalence_fingerprint` JSONs for regression gating.
+- **[`AntiBluff/antibluff-benchmarks`](https://github.com/AntiBluff/antibluff-benchmarks):** Public reproducible 3,251-package GuardDog-parity benchmark suite (`1,251` clustered DataDog malicious archives evaluated blind with `--no-osv --no-registry-metadata` + `2,000` top `npm` and `PyPI` packages) enforcing 100% loopback local Stage-4 AI (`JEV_PROTOCOL=systemone` on local Ollama `tev1` + local `llama-server` `Qwen4-35B-A3B-Q8_0`, with configurable `JEV_PART_CHARS`, `JEV_MAX_PARTS`, automatic midpoint sub-splitting on HTTP 400 token-window overflows, and `LLM_REASONING_EFFORT` / `LLM_MAX_TOKENS` support across OpenAI-compatible local servers).
 
 ## Cohorts & Verified Results
 
@@ -15,6 +16,7 @@ Tracked cohorts live in `eval100/final500/` (500 targets) and `eval100/fresh1000
 
 | Cohort | Composition | Mode | Recall | FPR | Notes |
 |---|---|---|---:|---:|---|
+| [`antibluff-benchmarks`](https://github.com/AntiBluff/antibluff-benchmarks) | 1,251 DataDog mal (`1,240` non-empty) / 2,000 top benign (`npm` + `PyPI`) | Full (100% Local `tev1` + `Qwen4-35B-A3B`, blind mal) | 99.19% | 0.20% | TP 1,230 / FN 10 / TN 1,995 / FP 4 (`compromised_lib` 453/454 = 99.78%; `npm` benign 1,000/1,000 = 0.00% FPR; F1 99.43%, MCC 0.9909) |
 | `eval100` | 50 mal / 50 benign (npm + PyPI) | Static | 100.0% | 0.0% | Exact regression gate (TP 50 / TN 50) |
 | `eval500` | 250 mal / 250 benign | Full (Jev) | 99.2% | 1.6% | TP 248 / FN 2 / TN 246 / FP 4 (`post_pfixb_eval500`) |
 | `eval500b` | 250 mal / 250 benign | Full (Jev) | 99.2% | 1.2% | TP 248 / FN 2 / TN 247 / FP 3 (`post_pfix_eval500b`; includes 1 benign fetch error scored as TN) |

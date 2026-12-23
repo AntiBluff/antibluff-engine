@@ -45,6 +45,7 @@ rule Credential_Harvesting_Sensitive_Paths {
         $macos_keychain = "Library/Keychains/login.keychain" ascii
         $metamask_vault = "nkbihfbeogaeaoehlefnkodbefgpgknn" ascii
         $solana_id = ".config/solana/id.json" ascii
+        $netscape_cookie_jar = /# Netscape HTTP Cookie File[\s\S]{0,400}#HttpOnly_[^\r\n]+\t(TRUE|FALSE)\t/
     condition:
         any of them
 }

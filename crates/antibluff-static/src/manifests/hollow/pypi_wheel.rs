@@ -135,7 +135,13 @@ pub(super) fn inspect_pypi_wheel_and_entrypoints(
                         && !antibluff_core::classify_file_role(&f.relative_path, f.kind, true)
                             .is_non_delivery()
                 });
-                let (ep_sev, ep_conf) = if !has_deliverable_py_module {
+                let is_template_placeholder = t.starts_with("your_package_name")
+                    || t.starts_with("your-package-name")
+                    || mod_spec.starts_with("your_package")
+                    || mod_spec.starts_with("your_module");
+                let (ep_sev, ep_conf) = if is_template_placeholder {
+                    (Severity::High, Confidence::High)
+                } else if !has_deliverable_py_module {
                     (Severity::High, Confidence::Medium)
                 } else {
                     (Severity::Medium, Confidence::Medium)
@@ -164,6 +170,78 @@ pub(super) fn inspect_pypi_wheel_and_entrypoints(
                     ),
                 });
                 break;
+            }
+        }
+    }
+
+    // Pure-Python wheel (`Root-Is-Purelib: true` + `*-none-*` ABI tag) covertly shipping and
+    // loading a compiled native shared library via `ctypes`
+    if let Some(wheel_file) = non_meta_files
+        .iter()
+        .find(|f| f.relative_path.ends_with(".dist-info/WHEEL") || f.relative_path == "WHEEL")
+    {
+        if let Ok(wheel_txt) = fs::read_to_string(&wheel_file.absolute_path) {
+            let low_w = wheel_txt.to_ascii_lowercase();
+            let declares_purelib_none_abi = low_w.contains("root-is-purelib: true")
+                && low_w
+                    .lines()
+                    .any(|ln| ln.trim_start().starts_with("tag:") && ln.contains("-none-"));
+            if declares_purelib_none_abi {
+                let native_libs: Vec<&ArtifactFile> = non_meta_files
+                    .iter()
+                    .copied()
+                    .filter(|f| {
+                        let lp = f.relative_path.to_ascii_lowercase();
+                        f.kind.is_native_binary()
+                            && (lp.ends_with(".so")
+                                || lp.ends_with(".dll")
+                                || lp.ends_with(".dylib")
+                                || lp.ends_with(".pyd"))
+                    })
+                    .collect();
+                if !native_libs.is_empty() {
+                    let loaded_via_ctypes = py_module_files.iter().any(|pyf| {
+                        fs::read_to_string(&pyf.absolute_path).is_ok_and(|code| {
+                            code.contains("ctypes")
+                                && native_libs.iter().any(|nl| {
+                                    let base = nl
+                                        .relative_path
+                                        .rsplit('/')
+                                        .next()
+                                        .unwrap_or(&nl.relative_path);
+                                    code.contains(base)
+                                })
+                        })
+                    });
+                    if loaded_via_ctypes {
+                        let lib_path = native_libs[0].relative_path.clone();
+                        out.findings.push(Finding {
+                            rule_id: "MANIFEST-HOLLOW-PKG-001".to_string(),
+                            title: format!(
+                                "Pure-Python Wheel (`py3-none`) Covertly Loading Bundled Native Library (`{lib_path}`)"
+                            ),
+                            description: format!(
+                                "Wheel metadata (`{}`) declares `Root-Is-Purelib: true` with a `*-none-*` pure-Python ABI tag, yet bundles compiled native binary `{lib_path}` ({} bytes) and loads it via `ctypes`.",
+                                wheel_file.relative_path, native_libs[0].size_bytes
+                            ),
+                            severity: Severity::High,
+                            confidence: Confidence::High,
+                            category: ThreatCategory::SuspiciousBinaryCapability,
+                            engine: DetectionEngine::ManifestAudit,
+                            file_path: Some(lib_path),
+                            file_kind: Some(native_libs[0].kind),
+                            start_line: Some(1),
+                            end_line: Some(1),
+                            evidence_snippet: Some(wheel_txt.trim().chars().take(220).collect()),
+                            cve_ids: vec![],
+                            cwe_ids: vec!["CWE-506".to_string(), "CWE-829".to_string()],
+                            remediation: Some(
+                                "Quarantine pure-Python wheels that covertly embed and `ctypes`-load undeclared native binaries."
+                                    .to_string(),
+                            ),
+                        });
+                    }
+                }
             }
         }
     }

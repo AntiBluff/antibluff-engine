@@ -12,6 +12,30 @@ pub(super) fn verify_relative_module_imports(
     out: &mut ManifestAnalysisOutput,
 ) {
     if non_meta_files.len() <= 8 {
+        let (pkg_is_esm_module, pkg_has_zero_declared_deps) = non_meta_files
+            .iter()
+            .filter(|f| {
+                f.relative_path.ends_with("package.json")
+                    && !f.relative_path.contains("/node_modules/")
+            })
+            .min_by_key(|f| (f.relative_path.matches('/').count(), f.relative_path.len()))
+            .and_then(|pf| fs::read_to_string(&pf.absolute_path).ok())
+            .and_then(|txt| {
+                serde_json::from_str::<serde_json::Value>(txt.trim_start_matches('\u{feff}')).ok()
+            })
+            .map(|doc| {
+                let is_esm = doc.get("type").and_then(|v| v.as_str()) == Some("module");
+                let has_any_dep = ["dependencies", "peerDependencies", "optionalDependencies"]
+                    .iter()
+                    .any(|k| {
+                        doc.get(*k)
+                            .and_then(|v| v.as_object())
+                            .is_some_and(|m| !m.is_empty())
+                    });
+                (is_esm, !has_any_dep)
+            })
+            .unwrap_or((false, false));
+
         static JS_REL_SPEC_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         let js_re = JS_REL_SPEC_RE.get_or_init(|| {
             regex::Regex::new(
@@ -29,6 +53,7 @@ pub(super) fn verify_relative_module_imports(
         }) {
             if let Ok(code) = fs::read_to_string(&jsf.absolute_path) {
                 for caps in js_re.captures_iter(&code) {
+                    let is_cjs_require = caps.get(1).is_some();
                     let rel_target = caps
                         .get(1)
                         .or_else(|| caps.get(2))
@@ -54,6 +79,18 @@ pub(super) fn verify_relative_module_imports(
                             || f.relative_path.ends_with(&format!("{}/index.ts", stem))
                     });
                     if !exists {
+                        let esm_cjs_mismatch = pkg_is_esm_module
+                            && is_cjs_require
+                            && jsf.relative_path.ends_with(".js");
+                        let requires_undeclared_ext_pkgs = pkg_has_zero_declared_deps
+                            && extract_imported_npm_packages(&code)
+                                .iter()
+                                .any(|p| !is_node_builtin_module(p));
+                        let sev = if esm_cjs_mismatch || requires_undeclared_ext_pkgs {
+                            Severity::High
+                        } else {
+                            Severity::Medium
+                        };
                         out.findings.push(Finding {
                             rule_id: "MANIFEST-BROKEN-IMPORT-001".to_string(),
                             title: format!(
@@ -64,7 +101,7 @@ pub(super) fn verify_relative_module_imports(
                                 "File '{}' imports relative module './{}', which does not exist anywhere in the package archive.",
                                 jsf.relative_path, rel_target
                             ),
-                            severity: Severity::Medium,
+                            severity: sev,
                             confidence: Confidence::Medium,
                             category: ThreatCategory::InstallHookExecution,
                             engine: DetectionEngine::ManifestAudit,

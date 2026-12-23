@@ -47,16 +47,19 @@ pub(super) fn should_skip_rule(
         {
             return true;
         }
-        let has_exfil_or_encode_context = lower_data.is_some_and(|low| {
-            find_subslice(low, b"fetch(").is_some()
-                || find_subslice(low, b"axios").is_some()
-                || find_subslice(low, b"urllib").is_some()
-                || find_subslice(low, b"requests.post").is_some()
-                || find_subslice(low, b"webhook").is_some()
-                || find_subslice(low, b"curl ").is_some()
-                || find_subslice(low, b"wget ").is_some()
-                || find_subslice(low, b".oast").is_some()
-        });
+        let is_netscape_cookie_dump = find_subslice(data, b"# Netscape HTTP Cookie File").is_some()
+            && find_subslice(data, b"#HttpOnly_").is_some();
+        let has_exfil_or_encode_context = is_netscape_cookie_dump
+            || lower_data.is_some_and(|low| {
+                find_subslice(low, b"fetch(").is_some()
+                    || find_subslice(low, b"axios").is_some()
+                    || find_subslice(low, b"urllib").is_some()
+                    || find_subslice(low, b"requests.post").is_some()
+                    || find_subslice(low, b"webhook").is_some()
+                    || find_subslice(low, b"curl ").is_some()
+                    || find_subslice(low, b"wget ").is_some()
+                    || find_subslice(low, b".oast").is_some()
+            });
         if !has_exfil_or_encode_context {
             return true;
         }

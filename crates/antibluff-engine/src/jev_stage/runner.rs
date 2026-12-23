@@ -46,14 +46,30 @@ impl ScanPipeline {
             &context,
         );
 
-        let r1_prep = prepare_round1(
+        let unconditionally_blocked = super::decide_helpers::unconditionally_blocked(all_findings);
+        let effective_max_slices = if unconditionally_blocked {
+            jev.config().max_slices.min(1)
+        } else {
+            jev.config().max_slices
+        };
+
+        let mut r1_prep = prepare_round1(
             artifact,
             &prior,
             all_slices,
-            jev.config().max_slices,
+            effective_max_slices,
             target_label,
         )
         .await;
+        if unconditionally_blocked {
+            let cap = jev.config().part_chars;
+            for unit in &mut r1_prep.units {
+                if unit.code.chars().count() > cap {
+                    unit.code = unit.code.chars().take(cap).collect();
+                    unit.code_truncated = true;
+                }
+            }
+        }
         let round1 = jev.audit_units(&package, &r1_prep.units).await;
 
         let overrule = jev.config().overrule_static;
@@ -75,7 +91,7 @@ impl ScanPipeline {
         let budget = jev.config().sweep_budget_chars;
         let sweep_wanted = should_run_sweep(
             budget,
-            round1_outcome,
+            &round1,
             r1_prep.guards.is_empty(),
             round1_undoubted,
             round1_unalarmed,

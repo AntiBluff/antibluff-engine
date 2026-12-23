@@ -11,7 +11,7 @@ mod resolve;
 
 pub use catalog::{Question, BROAD, MAX_PARTS, PART_CHARS, PART_OVERLAP, QUESTIONS};
 pub use request::{
-    build_request, code_parts, parts_to_send, AuditUnit, JevRequest, PackageState, QuestionSet,
-    SliceState,
+    build_request, build_request_for_code, code_parts, code_parts_with_limit, parts_to_send,
+    parts_to_send_with_limit, AuditUnit, JevRequest, PackageState, QuestionSet, SliceState,
 };
 pub use resolve::{default_questions, resolve_questions, JevQuestionArrangement, ResolvedQuestion};

@@ -93,7 +93,7 @@ pub(super) async fn run_sweep_round(
 
 pub(super) fn should_run_sweep(
     budget: usize,
-    round1_outcome: antibluff_llm::jev::Outcome,
+    round1: &RoundResult,
     guards_empty: bool,
     round1_undoubted: bool,
     round1_unalarmed: bool,
@@ -103,15 +103,16 @@ pub(super) fn should_run_sweep(
     if budget == 0 {
         return false;
     }
-    let blocks_after_round1 = if round1_unalarmed {
-        let mut tentative = standing.to_vec();
+    let mut tentative = standing.to_vec();
+    if round1_unalarmed {
         super::decide_helpers::apply_unchanged_credentials(&mut tentative, marked_credentials);
-        super::decide_helpers::blocks(&tentative)
-    } else {
-        super::decide_helpers::blocks(standing)
-    };
-    match round1_outcome {
-        antibluff_llm::jev::Outcome::Malicious => false,
+    }
+    tentative.extend_from_slice(&round1.findings);
+    let blocks_after_round1 = super::decide_helpers::blocks(&tentative);
+    match round1.outcome() {
+        // When Round 1 flagged only a manifest slice (`package.json`), the Jev finding is
+        // capped to Medium/Medium (`!blocks_after_round1`), so Round 2 must still sweep code.
+        antibluff_llm::jev::Outcome::Malicious => !blocks_after_round1,
         antibluff_llm::jev::Outcome::Benign if guards_empty => true,
         _ => round1_undoubted || !blocks_after_round1,
     }

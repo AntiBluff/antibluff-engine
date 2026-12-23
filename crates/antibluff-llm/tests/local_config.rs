@@ -13,6 +13,7 @@ const MANAGED_ENV_VARS: &[&str] = &[
     "JEV_BASE_URL",
     "JEV_API_KEY",
     "JEV_MODEL",
+    "JEV_PART_CHARS",
     "SARVAM_API_KEY",
     "OPENAI_API_KEY",
     "LLM_BASE_URL",
@@ -20,6 +21,8 @@ const MANAGED_ENV_VARS: &[&str] = &[
     "LLM_API_KEY",
     "ANTIBLUFF_LLM_API_KEY",
     "LLM_MODEL",
+    "LLM_REASONING_EFFORT",
+    "LLM_MAX_TOKENS",
     "AGENT_BASE_URL",
     "ANTIBLUFF_AGENT_BASE_URL",
     "AGENT_API_KEY",
@@ -174,4 +177,33 @@ fn llm_config_uses_strict_loopback_check() {
         None,
     );
     assert!(!spoofed.enabled);
+}
+
+#[test]
+fn local_jev_part_chars_and_non_sarvam_reasoning_effort_are_honored() {
+    with_clean_env(
+        &[
+            ("JEV_PROTOCOL", "systemone"),
+            ("JEV_BASE_URL", "http://127.0.0.1:11434/v1/systemone"),
+            ("JEV_PART_CHARS", "2800"),
+            ("LLM_BASE_URL", "http://127.0.0.1:1337/v1"),
+            ("LLM_REASONING_EFFORT", "none"),
+            ("LLM_MAX_TOKENS", "4096"),
+        ],
+        || {
+            let jev = JevConfig::from_env_or_flags(false, Some("jev"));
+            assert_eq!(jev.part_chars, 2800);
+
+            let chunks = antibluff_llm::jev::questions::code_parts_with_limit(
+                &"a".repeat(6100),
+                jev.part_chars,
+            );
+            assert!(chunks.len() >= 3);
+            assert!(chunks.iter().all(|c| c.len() <= 2800));
+
+            let llm = LlmConfig::from_env_or_flags(false, None, None, None, None);
+            assert_eq!(llm.reasoning_effort.as_deref(), Some("none"));
+            assert_eq!(llm.max_tokens, Some(4096));
+        },
+    );
 }

@@ -44,10 +44,13 @@ pub fn sweep_units(
         .filter(|f| is_strong(f))
         .filter_map(|f| f.file_path.as_deref())
         .collect();
+    let html_delivery = antibluff_static::html_delivery_paths(artifact);
+    let mut seen_large_shas: HashSet<&str> = HashSet::new();
 
     let mut candidates: Vec<(usize, AuditUnit)> = Vec::new();
     for file in &artifact.files {
         let lower = file.relative_path.to_ascii_lowercase();
+        let is_html_deliverable = html_delivery.contains(&file.relative_path);
         let by_extension = [
             ".bat", ".cmd", ".ps1", ".php", ".pl", ".lua", ".vim", ".vbs", ".pth", ".mjs", ".cjs",
         ]
@@ -61,7 +64,8 @@ pub fn sweep_units(
                 | FileKind::Ruby
                 | FileKind::Lua
                 | FileKind::Shell
-        ) || by_extension;
+        ) || by_extension
+            || is_html_deliverable;
         if !is_code
             || lower.ends_with(".d.ts")
             || lower.ends_with(".d.mts")
@@ -69,6 +73,13 @@ pub fn sweep_units(
             || lower.ends_with(".map")
             || file.size_bytes == 0
             || file.size_bytes > SWEEP_MAX_FILE_BYTES
+        {
+            continue;
+        }
+        if file.size_bytes > 4096
+            && !file.sha256.is_empty()
+            && !strong_files.contains(file.relative_path.as_str())
+            && !seen_large_shas.insert(file.sha256.as_str())
         {
             continue;
         }

@@ -17,6 +17,22 @@ pub(super) fn blocks(findings: &[Finding]) -> bool {
     )
 }
 
+/// True when `findings` still block even if every overrulable heuristic finding (and every
+/// non-hard unchanged-credential finding) were lowered to `Confidence::Low`.
+pub(super) fn unconditionally_blocked(findings: &[Finding]) -> bool {
+    let mut hypothetical = findings.to_vec();
+    for f in &mut hypothetical {
+        if is_overrulable(f)
+            || (!antibluff_core::is_hard_invariant(f)
+                && f.description
+                    .contains(antibluff_static::provenance::UNCHANGED_CREDENTIAL_MARK))
+        {
+            f.confidence = Confidence::Low;
+        }
+    }
+    blocks(&hypothetical)
+}
+
 /// A heuristic finding about code that Jev may overrule: MEDIUM or worse and not already
 /// lowered, raised by a pattern engine (taint, de-obfuscation, signatures) on a text file, and
 /// not a hard indicator. Manifest, binary, advisory and provenance findings say nothing Jev can
