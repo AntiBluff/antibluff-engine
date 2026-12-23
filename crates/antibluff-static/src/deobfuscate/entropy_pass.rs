@@ -4,7 +4,10 @@ use super::packed::{
     detect_structural_obfuscator_markers, has_high_entropy_line_with_sink_marker,
     inspect_line_padding_and_non_ws_entropy,
 };
-use super::util::{collapse_horizontal_whitespace, count_backslash_escape_tokens, shannon_entropy};
+use super::util::{
+    collapse_horizontal_whitespace, collapse_zero_width_escapes, count_backslash_escape_tokens,
+    count_zero_width_escape_runs, shannon_entropy,
+};
 use super::DeobfuscationOutput;
 use antibluff_core::{
     Confidence, DetectionEngine, Finding, Severity, SuspiciousSlice, ThreatCategory,
@@ -56,11 +59,19 @@ pub(super) fn scan_packed_and_obfuscated(
         && !lower_path.contains("/tests/")
         && !lower_path.contains("/fixtures/");
 
+    let (zw_escape_count, zw_run_hits) = count_zero_width_escape_runs(text);
+    let has_zero_width_obfuscation = (zw_run_hits >= 4
+        || (zw_escape_count >= 32 && has_exec_or_decode_sink))
+        && !lower_path.contains("/test/")
+        && !lower_path.contains("/tests/")
+        && !lower_path.contains("/fixtures/");
+
     let is_jsii_bundle = (lower_path.contains("/_jsii/")
         || text.contains("Symbol.for(\"jsii.rtti\")"))
         && !has_viewport_padding
         && !has_ox_obfuscator
         && !has_camouflage_obfuscation
+        && !has_zero_width_obfuscation
         && escape_count == 0;
 
     if !is_jsii_bundle
@@ -68,6 +79,7 @@ pub(super) fn scan_packed_and_obfuscated(
             || has_ox_obfuscator
             || has_camouflage_obfuscation
             || has_dense_escape_payload
+            || has_zero_width_obfuscation
             || (!is_minified_or_bundle
                 && has_exec_or_decode_sink
                 && ((entropy > 5.70 && text.len() > 1024 && max_line_len > 2500)
@@ -75,7 +87,7 @@ pub(super) fn scan_packed_and_obfuscated(
                         && max_non_ws_line_entropy > 5.75
                         && has_high_entropy_line_with_sink_marker(text, 5.75)))))
     {
-        let severity = if has_viewport_padding || has_ox_obfuscator {
+        let severity = if has_viewport_padding || has_ox_obfuscator || has_zero_width_obfuscation {
             Severity::Critical
         } else {
             Severity::High
@@ -84,14 +96,16 @@ pub(super) fn scan_packed_and_obfuscated(
             rule_id: "DEOBF-ENTROPY-001".to_string(),
             title: if has_viewport_padding {
                 "Horizontal Whitespace Viewport-Padded Hidden Payload Detected".to_string()
+            } else if has_zero_width_obfuscation {
+                "Zero-Width Unicode Identifier Obfuscator Detected".to_string()
             } else if has_dense_escape_payload && !has_camouflage_obfuscation {
                 "Dense Escape-Encoded String-Table Obfuscator Detected".to_string()
             } else {
                 "High-Entropy Packed or Structural Code Obfuscator Detected".to_string()
             },
             description: format!(
-                "File exhibits code packer / obfuscator signatures (Shannon entropy: {:.2}, max line non-ws entropy: {:.2}, max line: {} chars, viewport padding: {}, `_0x`/`_$_` count: {}, structural camouflage: {}, ASCII-concealing escape tokens: {} ({:.0}% of file)).",
-                entropy, max_non_ws_line_entropy, max_line_len, has_viewport_padding, ox_count, has_camouflage_obfuscation, escape_count, escape_density * 100.0
+                "File exhibits code packer / obfuscator signatures (Shannon entropy: {:.2}, max line non-ws entropy: {:.2}, max line: {} chars, viewport padding: {}, `_0x`/`_$_` count: {}, structural camouflage: {}, ASCII-concealing escape tokens: {} ({:.0}% of file), zero-width escapes: {} across {} contiguous runs).",
+                entropy, max_non_ws_line_entropy, max_line_len, has_viewport_padding, ox_count, has_camouflage_obfuscation, escape_count, escape_density * 100.0, zw_escape_count, zw_run_hits
             ),
             severity,
             confidence: Confidence::High,
@@ -113,7 +127,11 @@ pub(super) fn scan_packed_and_obfuscated(
             ),
         });
 
-        let collapsed = collapse_horizontal_whitespace(text);
+        let collapsed = if has_zero_width_obfuscation {
+            collapse_zero_width_escapes(&collapse_horizontal_whitespace(text))
+        } else {
+            collapse_horizontal_whitespace(text)
+        };
         let code_sample = if collapsed.len() > 4000 {
             let head: String = collapsed.chars().take(2000).collect();
             let tail: String = collapsed

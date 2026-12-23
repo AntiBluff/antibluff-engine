@@ -55,5 +55,8 @@ pub(super) fn detect_unicode_steganography(
 
         // 4. Invisible Variation Selector steganography
         invisible::check_variation_selectors_line(relative_path, line, line_no, findings);
+
+        // 5. Raw zero-width character steganography / identifier obfuscation
+        invisible::check_zero_width_runs_line(relative_path, line, line_no, findings);
     }
 }

@@ -123,3 +123,72 @@ pub(super) fn check_variation_selectors_line(
         ),
     });
 }
+
+pub(super) fn check_zero_width_runs_line(
+    relative_path: &str,
+    line: &str,
+    line_no: usize,
+    findings: &mut Vec<Finding>,
+) {
+    let is_zw = |c: char| {
+        matches!(
+            c,
+            '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}'
+        )
+    };
+    let mut total_zw = 0usize;
+    let mut cur_run = 0usize;
+    let mut max_run = 0usize;
+    let mut runs_3_plus = 0usize;
+
+    for ch in line.chars() {
+        if is_zw(ch) {
+            total_zw += 1;
+            cur_run += 1;
+            if cur_run > max_run {
+                max_run = cur_run;
+            }
+        } else {
+            if cur_run >= 3 {
+                runs_3_plus += 1;
+            }
+            cur_run = 0;
+        }
+    }
+    if cur_run >= 3 {
+        runs_3_plus += 1;
+    }
+
+    // Legitimate emoji ZWJ sequences and Persian/Indic ZWNJ place a single zero-width character
+    // between two script characters, never 3+ consecutive zero-width codepoints.
+    if max_run < 12 && runs_3_plus < 4 {
+        return;
+    }
+
+    findings.push(Finding {
+        rule_id: "DEOBF-STEGO-001".to_string(),
+        title: "Invisible Zero-Width Unicode Steganography or Identifier Obfuscation".to_string(),
+        description: format!(
+            "Line contains {} raw invisible zero-width Unicode characters (max contiguous run: {}, runs of 3+: {}), a technique used to hide payloads or obfuscate identifiers.",
+            total_zw, max_run, runs_3_plus
+        ),
+        severity: Severity::Critical,
+        confidence: Confidence::High,
+        category: ThreatCategory::BackdoorObfuscation,
+        engine: DetectionEngine::Deobfuscator,
+        file_path: Some(relative_path.to_string()),
+        file_kind: None,
+        start_line: Some(line_no),
+        end_line: Some(line_no),
+        evidence_snippet: Some(format!(
+            "{} raw zero-width characters on line {} (max contiguous run {}, {} runs >= 3)",
+            total_zw, line_no, max_run, runs_3_plus
+        )),
+        cve_ids: vec![],
+        cwe_ids: vec!["CWE-506".to_string()],
+        remediation: Some(
+            "Inspect and remove hidden zero-width Unicode sequences from the source file."
+                .to_string(),
+        ),
+    });
+}

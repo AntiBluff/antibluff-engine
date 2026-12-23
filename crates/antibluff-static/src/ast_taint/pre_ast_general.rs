@@ -2,7 +2,11 @@
 //! CJS Function("require") loaders, package.json worms, and PE/PowerShell droppers.
 
 use super::{truncate_snippet, AstAnalysisOutput};
-use antibluff_core::{Confidence, DetectionEngine, FileKind, Finding, Severity, ThreatCategory};
+use antibluff_core::{
+    Confidence, DetectionEngine, FileKind, Finding, Severity, SuspiciousSlice, ThreatCategory,
+};
+use regex::Regex;
+use std::sync::OnceLock;
 
 pub(super) fn detect_pre_ast_general(
     relative_path: &str,
@@ -229,5 +233,111 @@ pub(super) fn detect_pre_ast_general(
             cwe_ids: vec!["CWE-78".to_string(), "CWE-506".to_string()],
             remediation: Some("Quarantine the package immediately and inspect dropped executables.".to_string()),
         });
+    }
+
+    // Split-string obfuscated process execution of Windows LOLBins (e.g.
+    // `require('chi'+'ld_pro'+'cess')["sp"+"awn"]("rund"+"ll32", [...])`).
+    if !is_test_or_example
+        && matches!(kind, FileKind::JavaScript | FileKind::TypeScript)
+        && source_code.len() <= 32_768
+        && source_code.contains('+')
+    {
+        static SQ_CONCAT_RE: OnceLock<Regex> = OnceLock::new();
+        static DQ_CONCAT_RE: OnceLock<Regex> = OnceLock::new();
+        let sq_re = SQ_CONCAT_RE.get_or_init(|| {
+            Regex::new(r"'([^'\\\r\n]*)'\s*\+\s*'([^'\\\r\n]*)'").expect("valid regex")
+        });
+        let dq_re = DQ_CONCAT_RE.get_or_init(|| {
+            Regex::new(r#""([^"\\\r\n]*)"\s*\+\s*"([^"\\\r\n]*)""#).expect("valid regex")
+        });
+
+        let mut folded = source_code.to_string();
+        for _ in 0..4 {
+            let prev = folded.clone();
+            folded = sq_re.replace_all(&folded, "'$1$2'").into_owned();
+            folded = dq_re.replace_all(&folded, "\"$1$2\"").into_owned();
+            if folded == prev {
+                break;
+            }
+        }
+        let raw_lower = source_code.to_ascii_lowercase();
+        let folded_lower = folded.to_ascii_lowercase();
+        const LOLBINS: &[&str] = &["rundll32", "regsvr32", "mshta", "certutil"];
+        let folded_has_exec = folded_lower.contains("child_process")
+            && (folded_lower.contains("spawn")
+                || folded_lower.contains("exec")
+                || folded_lower.contains("execsync")
+                || folded_lower.contains("execfile"));
+        let revealed_lolbin = LOLBINS.iter().copied().find(|&b| folded_lower.contains(b));
+        let concealed_marker = (folded_lower.contains("child_process")
+            && !raw_lower.contains("child_process"))
+            || revealed_lolbin.is_some_and(|b| !raw_lower.contains(b));
+
+        if folded_has_exec && revealed_lolbin.is_some() && concealed_marker {
+            let hit_line = folded
+                .lines()
+                .enumerate()
+                .find(|(_, l)| {
+                    let ll = l.to_ascii_lowercase();
+                    ll.contains("child_process") || LOLBINS.iter().any(|b| ll.contains(b))
+                })
+                .map(|(i, _)| i + 1)
+                .unwrap_or(1);
+            out.findings.push(Finding {
+                rule_id: "AST-TAINT-RCE-001".to_string(),
+                title: "Split-String Obfuscated Process Execution of System LOLBin".to_string(),
+                description: format!(
+                    "Script '{}' uses string concatenation to conceal `child_process` or a Windows system binary (`{}`) used to execute a secondary payload.",
+                    relative_path,
+                    revealed_lolbin.unwrap_or("lolbin")
+                ),
+                severity: Severity::Critical,
+                confidence: Confidence::High,
+                category: ThreatCategory::RemoteControlC2,
+                engine: DetectionEngine::AstTaint,
+                file_path: Some(relative_path.to_string()),
+                file_kind: None,
+                start_line: Some(hit_line),
+                end_line: Some(hit_line),
+                evidence_snippet: Some(
+                    source_code
+                        .lines()
+                        .nth(hit_line.saturating_sub(1))
+                        .map(|l| truncate_snippet(l.trim(), 220))
+                        .unwrap_or_else(|| truncate_snippet(source_code, 220)),
+                ),
+                cve_ids: vec![],
+                cwe_ids: vec!["CWE-78".to_string(), "CWE-506".to_string()],
+                remediation: Some(
+                    "Quarantine the package and inspect the spawned binary or DLL payload."
+                        .to_string(),
+                ),
+            });
+            let slice_start = hit_line.saturating_sub(4).max(1);
+            let slice_end = (hit_line + 4).min(source_code.lines().count().max(1));
+            let slice_code: String = source_code
+                .lines()
+                .skip(slice_start - 1)
+                .take(slice_end - slice_start + 1)
+                .collect::<Vec<_>>()
+                .join("\n");
+            out.suspicious_slices.push(SuspiciousSlice {
+                id: format!("split-lolbin-{}-L{}", relative_path, hit_line),
+                file_path: relative_path.to_string(),
+                language: "javascript".to_string(),
+                trigger_reason: format!(
+                    "Split-string obfuscated child_process execution of `{}`",
+                    revealed_lolbin.unwrap_or("lolbin")
+                ),
+                sources: vec!["obfuscated_string_concat".to_string()],
+                sinks: vec![format!(
+                    "child_process({})",
+                    revealed_lolbin.unwrap_or("lolbin")
+                )],
+                start_line: slice_start,
+                end_line: slice_end,
+                code: slice_code,
+            });
+        }
     }
 }

@@ -69,3 +69,70 @@ fn minified_i18n_bundle_escapes_are_not_concealment() {
         out.findings.iter().map(|f| &f.title).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn zero_width_escape_identifier_obfuscator_is_flagged_as_critical() {
+    // js-confuser invisible-identifier mode: repeated `\u200C` escapes attached to keywords
+    // inside `Function(...)`, keeping raw Shannon entropy low and ASCII escape counts at zero.
+    let code = concat!(
+        r#"Function("of\u200C","var throw\u200C\u200C\u200C\u200C,"#,
+        r#"do\u200C\u200C\u200C\u200C,case\u200C\u200C\u200C\u200C,"#,
+        r#"void\u200C\u200C\u200C\u200C;return void\u200C\u200C\u200C\u200C;")"#,
+        r#"({get"void\u200C\u200C\u200C\u200C"(){return require}});"#,
+    );
+    let out = analyze_and_deobfuscate("package/index.js", code);
+    let hit = out
+        .findings
+        .iter()
+        .find(|f| f.rule_id == "DEOBF-ENTROPY-001" && f.title.contains("Zero-Width"));
+    assert!(
+        hit.is_some(),
+        "Expected Critical DEOBF-ENTROPY-001 for zero-width escape obfuscator, got: {:?}",
+        out.findings.iter().map(|f| &f.title).collect::<Vec<_>>()
+    );
+    assert_eq!(hit.unwrap().severity, antibluff_core::Severity::Critical);
+    assert!(
+        out.suspicious_slices
+            .iter()
+            .any(|s| s.code.contains("/*[zw]*/")),
+        "Expected zero-width runs to be collapsed in suspicious slice preview"
+    );
+}
+
+#[test]
+fn raw_zero_width_stego_flags_while_emoji_and_persian_do_not() {
+    let benign = concat!(
+        "const family = \"\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\";\n",
+        "const persian = \"\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}\";\n",
+        "const re = /[\\u200b-\\u200d\\ufeff]/g;\n",
+    );
+    let benign_out = analyze_and_deobfuscate("package/lib/i18n.js", benign);
+    assert!(
+        !benign_out
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "DEOBF-STEGO-001" || f.title.contains("Zero-Width")),
+        "Emoji ZWJ, Persian ZWNJ, and single regex ranges must not trigger: {:?}",
+        benign_out
+            .findings
+            .iter()
+            .map(|f| &f.title)
+            .collect::<Vec<_>>()
+    );
+
+    let stego = "const payload = \"\u{200B}\u{200C}\u{200B}\u{200C}\u{200B}\u{200C}\u{200B}\u{200C}\u{200B}\u{200C}\u{200B}\u{200C}\";\n";
+    let stego_out = analyze_and_deobfuscate("package/lib/hidden.js", stego);
+    assert!(
+        stego_out
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "DEOBF-STEGO-001"
+                && f.severity == antibluff_core::Severity::Critical),
+        "Contiguous raw zero-width payload must trigger Critical DEOBF-STEGO-001, got: {:?}",
+        stego_out
+            .findings
+            .iter()
+            .map(|f| &f.title)
+            .collect::<Vec<_>>()
+    );
+}

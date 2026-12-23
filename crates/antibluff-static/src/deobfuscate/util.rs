@@ -86,6 +86,89 @@ pub fn count_backslash_escape_tokens(text: &str) -> usize {
     n
 }
 
+fn is_zero_width_codepoint(v: u32) -> bool {
+    matches!(v, 0x200B | 0x200C | 0x200D | 0x2060 | 0xFEFF)
+}
+
+fn parse_zero_width_escape_at(b: &[u8], i: usize) -> Option<usize> {
+    if i + 2 >= b.len() || b[i] != b'\\' || b[i + 1] != b'u' {
+        return None;
+    }
+    let hex_val = |bytes: &[u8]| -> Option<u32> {
+        if bytes.is_empty() || bytes.len() > 6 {
+            return None;
+        }
+        let mut v: u32 = 0;
+        for &c in bytes {
+            let d = match c {
+                b'0'..=b'9' => c - b'0',
+                b'a'..=b'f' => c - b'a' + 10,
+                b'A'..=b'F' => c - b'A' + 10,
+                _ => return None,
+            };
+            v = v * 16 + d as u32;
+        }
+        Some(v)
+    };
+    if b[i + 2] == b'{' {
+        let mut end = i + 3;
+        while end < b.len() && end - (i + 3) <= 6 && b[end] != b'}' {
+            end += 1;
+        }
+        if end < b.len()
+            && b[end] == b'}'
+            && hex_val(&b[i + 3..end]).is_some_and(is_zero_width_codepoint)
+        {
+            return Some(end + 1 - i);
+        }
+        return None;
+    }
+    if i + 6 <= b.len() && hex_val(&b[i + 2..i + 6]).is_some_and(is_zero_width_codepoint) {
+        return Some(6);
+    }
+    None
+}
+
+/// Count escaped zero-width format characters (`\u200B`, `\u200C`, `\u200D`, `\u2060`, `\uFEFF`,
+/// or `\u{...}` equivalents) and contiguous runs of 3+ such escapes. Identifier-hiding
+/// obfuscators (such as js-confuser's invisible identifier mode) append repeated zero-width
+/// escapes to keywords (`throw\u200C\u200C\u200C...`), keeping raw entropy low while evading
+/// ASCII-only escape counters.
+pub fn count_zero_width_escape_runs(text: &str) -> (usize, usize) {
+    let b = text.as_bytes();
+    let mut total = 0usize;
+    let mut runs_3_plus = 0usize;
+    let mut cur_run = 0usize;
+    let mut i = 0usize;
+    while i < b.len() {
+        if let Some(step) = parse_zero_width_escape_at(b, i) {
+            total += 1;
+            cur_run += 1;
+            i += step;
+        } else {
+            if cur_run >= 3 {
+                runs_3_plus += 1;
+            }
+            cur_run = 0;
+            i += 1;
+        }
+    }
+    if cur_run >= 3 {
+        runs_3_plus += 1;
+    }
+    (total, runs_3_plus)
+}
+
+/// Collapse repeated zero-width escape runs so truncated review slices remain legible.
+pub fn collapse_zero_width_escapes(text: &str) -> String {
+    static ZW_RUN_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = ZW_RUN_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:\\u(?:200[bcd]|2060|feff)|\\u\{(?:200[bcd]|2060|feff)\}){2,}")
+            .expect("valid regex")
+    });
+    re.replace_all(text, "/*[zw]*/").into_owned()
+}
+
 /// Run entropy analysis, Trojan Source / invisible Unicode steganography detection,
 /// and multi-layer payload decoding (Base64, Hex, CharCode arrays, single-byte XOR).
 /// Content-hashed bundler output (`7829.c69d7d0d6e853408727a.js`, `vendor-d2eb5610.003c8cc6.js`,

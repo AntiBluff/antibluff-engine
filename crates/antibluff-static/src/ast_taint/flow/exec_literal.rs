@@ -35,7 +35,33 @@ const UNSAFE_COMMAND_MARKERS: &[&str] = &[
     "sh -c",
     "python -c",
     "node -e",
+    "rundll32",
+    "regsvr32",
+    "mshta",
+    "certutil",
+    "wscript",
+    "cscript",
 ];
+
+fn collect_concat_literal_text(node: Node<'_>, src: &[u8], out: &mut String) {
+    match node.kind() {
+        "string" | "string_content" => {
+            let raw = node.utf8_text(src).unwrap_or("");
+            let trimmed = raw.trim_matches(|c| c == '\'' || c == '"');
+            out.push_str(&trimmed.to_ascii_lowercase());
+        }
+        "binary_expression" | "parenthesized_expression" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                collect_concat_literal_text(child, src, out);
+            }
+        }
+        _ => {
+            // Non-literal boundary (e.g. identifier) separates adjacent literal segments.
+            out.push(' ');
+        }
+    }
+}
 
 fn literal_is_safe(arg: Node<'_>, src: &[u8]) -> bool {
     let kind = arg.kind();
@@ -74,6 +100,11 @@ fn literal_is_safe(arg: Node<'_>, src: &[u8]) -> bool {
             .and_then(|op| op.utf8_text(src).ok())
             .is_some_and(|op| op == "+");
         if !op_is_plus {
+            return false;
+        }
+        let mut folded = String::new();
+        collect_concat_literal_text(arg, src, &mut folded);
+        if UNSAFE_COMMAND_MARKERS.iter().any(|m| folded.contains(m)) {
             return false;
         }
         let mut cursor = arg.walk();
