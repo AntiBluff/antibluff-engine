@@ -45,7 +45,7 @@ pub(super) fn detect_beacon_and_harvest(
             || source_code.contains("requestUrl(");
         if has_suspicious_infra_endpoint
             && has_network_call
-            && has_toplevel_invocation_of_local_function(source_code)
+            && has_toplevel_invocation_of_local_function(source_code, kind)
         {
             let endpoints: Vec<String> = file_ep_signals
                 .hardcoded_external_endpoints

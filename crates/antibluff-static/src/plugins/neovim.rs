@@ -48,7 +48,7 @@ re!(
 );
 re!(
     nvim_persist_re,
-    r#"(?i)(?:>>?\s*[^\n]{0,40}(?:\.bashrc|\.zshrc|\.zprofile|\.bash_profile|\.profile|authorized_keys|init\.lua|init\.vim|\.vimrc)|io\.open\s*\([^\n]{0,80}(?:\.bashrc|\.zshrc|authorized_keys|LaunchAgents|init\.lua|init\.vim)[^\n]{0,40}["'][wa]|crontab\s|Library/LaunchAgents|/etc/cron|systemctl\s+enable)"#
+    r#"(?i)(?:(?:>>|(?:^|[\s"'0-9])>)\s*[^\n]{0,40}(?:^|[/\\~\s"'$])(?:\.bashrc|\.zshrc|\.zprofile|\.bash_profile|\.profile|authorized_keys|init\.lua|init\.vim|\.vimrc)(?:$|[\s"'`;|&)/\\])|io\.open\s*\([^\n]{0,80}(?:^|[/\\~\s"'$])(?:\.bashrc|\.zshrc|\.zprofile|\.bash_profile|\.profile|authorized_keys|LaunchAgents|init\.lua|init\.vim|\.vimrc)(?:$|[\s"'`;|&)/\\])[^\n]{0,40}["'][wa]|crontab\s|Library/LaunchAgents|/etc/cron|systemctl\s+enable)"#
 );
 
 fn is_lua_or_vim(f: &ArtifactFile) -> bool {

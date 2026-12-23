@@ -23,6 +23,32 @@ fn only_heuristic_findings_about_text_files_can_be_overruled() {
         DetectionEngine::ManifestAudit,
         "package.json"
     )));
+    // Code-level DangerousPermission manifest findings on JS/TS bundles (with a linked
+    // SuspiciousSlice for Jev to read) CAN be overruled when Jev finds the slice quiet,
+    // while pure manifest JSON permissions and non-DangerousPermission JS manifest rules cannot.
+    let mut obs_node = code(
+        "MANIFEST-OBSIDIAN-DESKTOP-NODE-001",
+        DetectionEngine::ManifestAudit,
+        "main.js",
+    );
+    obs_node.category = ThreatCategory::DangerousPermission;
+    assert!(is_overrulable(&obs_node));
+
+    let mut figma_perm = code(
+        "MANIFEST-FIGMA-PERMISSIONS-001",
+        DetectionEngine::ManifestAudit,
+        "manifest.json",
+    );
+    figma_perm.category = ThreatCategory::DangerousPermission;
+    assert!(!is_overrulable(&figma_perm));
+
+    let mut obs_remote = code(
+        "MANIFEST-OBSIDIAN-REMOTE-MAIN-001",
+        DetectionEngine::ManifestAudit,
+        "main.js",
+    );
+    obs_remote.category = ThreatCategory::RemoteControlC2;
+    assert!(!is_overrulable(&obs_remote));
     assert!(!is_overrulable(&code(
         "BIN-PACKED-001",
         DetectionEngine::GoblinBinary,

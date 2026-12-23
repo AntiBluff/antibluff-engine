@@ -18,18 +18,31 @@ pub(super) fn blocks(findings: &[Finding]) -> bool {
 }
 
 /// A heuristic finding about code that Jev may overrule: MEDIUM or worse and not already
-/// lowered, raised by a pattern engine (taint, de-obfuscation, signatures) on a text file, and
-/// not a hard indicator. Manifest, binary, advisory and provenance findings say nothing Jev can
-/// check by reading code, so they are never overruled.
+/// lowered, raised by a pattern engine (taint, de-obfuscation, signatures) or a code-level
+/// capability manifest rule (e.g. `DangerousPermission` on a JS/TS plugin bundle that emits
+/// a slice for Jev to read) on a text file, and not a hard indicator. Pure manifest JSON,
+/// binary, advisory and provenance findings say nothing Jev can check by reading code, so
+/// they are never overruled.
 pub(super) fn is_overrulable(finding: &Finding) -> bool {
+    let is_code_capability_manifest_rule = finding.engine == DetectionEngine::ManifestAudit
+        && finding.category == ThreatCategory::DangerousPermission
+        && finding.file_path.as_deref().is_some_and(|p| {
+            let lower = p.to_ascii_lowercase();
+            lower.ends_with(".js")
+                || lower.ends_with(".mjs")
+                || lower.ends_with(".cjs")
+                || lower.ends_with(".ts")
+                || lower.ends_with(".tsx")
+                || lower.ends_with(".jsx")
+        });
     finding.severity >= Severity::Medium
         && finding.confidence >= Confidence::Medium
-        && matches!(
+        && (matches!(
             finding.engine,
             DetectionEngine::AstTaint
                 | DetectionEngine::Deobfuscator
                 | DetectionEngine::YaraSignature
-        )
+        ) || is_code_capability_manifest_rule)
         && !antibluff_core::is_hard_invariant(finding)
         && !strips_quarantine(finding)
         && !(finding.rule_id == "YARA-EXFIL-001" && finding.confidence >= Confidence::High)
