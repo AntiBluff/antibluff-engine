@@ -37,7 +37,7 @@ impl JevClient {
         };
         let auth = match self.config.api_key.as_deref() {
             Some(key) => Some(key.to_string()),
-            None if self.config.protocol == JevProtocol::OpenAiChat && is_loopback(&url) => None,
+            None if is_loopback(&url) => None,
             None => return Err("no API key is set for the Jev questioner".to_string()),
         };
         let mut replay_key = hex::encode(Sha256::digest(&outgoing));

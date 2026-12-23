@@ -131,8 +131,7 @@ impl JevConfig {
                     .then(|| env("OPENAI_API_KEY"))
                     .flatten()
             });
-        let keyless_local =
-            protocol == JevProtocol::OpenAiChat && is_loopback(&base_url) && api_key.is_none();
+        let keyless_local = is_loopback(&base_url) && api_key.is_none();
         let enabled = match mode.as_deref() {
             Some("openai") | Some("agent") => false,
             Some("jev") | Some("hybrid") => {

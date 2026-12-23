@@ -92,14 +92,16 @@ impl AgentConfig {
         let base_url = normalize_chat_completions_url(&base_url);
         let api_key = non_empty_env("AGENT_API_KEY")
             .or_else(|| non_empty_env("ANTIBLUFF_AGENT_API_KEY"))
+            .or_else(|| non_empty_env("LLM_API_KEY"))
+            .or_else(|| non_empty_env("ANTIBLUFF_LLM_API_KEY"))
             .or_else(|| non_empty_env("OPENAI_API_KEY"))
             .or_else(|| non_empty_env("SARVAM_API_KEY"));
         let keyless_local = api_key.is_none() && is_loopback(&base_url);
         if api_key.is_none() && !keyless_local {
             tracing::warn!(
-                "auditor mode `agent` was requested but no AGENT_API_KEY / OPENAI_API_KEY / \
-                 SARVAM_API_KEY is set and the endpoint is not loopback; Stage 4 falls back to \
-                 the other auditors"
+                "auditor mode `agent` was requested but no AGENT_API_KEY / LLM_API_KEY / \
+                 OPENAI_API_KEY / SARVAM_API_KEY is set and the endpoint is not loopback; \
+                 Stage 4 falls back to the other auditors"
             );
         }
         let number = |key: &str| non_empty_env(key).and_then(|v| v.trim().parse::<u64>().ok());

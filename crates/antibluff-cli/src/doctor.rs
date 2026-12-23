@@ -91,7 +91,7 @@ pub fn run_doctor(loaded_env_file: Option<&Path>) -> Result<()> {
     match jev_cfg.provider_description() {
         Some(desc) => println!("  [OK] Prism Audit        : Configured ({desc})"),
         None => println!(
-            "  [INFO] Prism Audit       : Off (set SARVAM_API_KEY in .env to enable; ANTIBLUFF_AUDITOR=openai turns it off)"
+            "  [INFO] Prism Audit       : Off (set SARVAM_API_KEY or a loopback JEV_BASE_URL to enable; ANTIBLUFF_AUDITOR=openai turns it off)"
         ),
     }
     match (llm_cfg.provider_description(), jev_cfg.enabled) {
@@ -100,10 +100,10 @@ pub fn run_doctor(loaded_env_file: Option<&Path>) -> Result<()> {
         ),
         (Some(desc), false) => println!("  [OK] LLM Zero-Day Audit : Configured ({desc})"),
         (None, true) => println!(
-            "  [WARN] LLM Zero-Day Audit: Not configured; packages Prism cannot decide keep their static verdict (set SARVAM_API_KEY)"
+            "  [WARN] LLM Zero-Day Audit: Not configured; packages Prism cannot decide keep their static verdict (set LLM_API_KEY or SARVAM_API_KEY)"
         ),
         (None, false) => println!(
-            "  [INFO] LLM Zero-Day Audit: Offline/Deterministic mode (set SARVAM_API_KEY in .env to enable)"
+            "  [INFO] LLM Zero-Day Audit: Offline/Deterministic mode (set LLM_API_KEY, SARVAM_API_KEY, or a loopback LLM_BASE_URL to enable)"
         ),
     }
 

@@ -1,6 +1,6 @@
 //! Configuration for the generative LLM auditor.
 
-use super::url::{is_sarvam_url, non_empty_env, normalize_chat_completions_url};
+use super::url::{is_loopback, is_sarvam_url, non_empty_env, normalize_chat_completions_url};
 
 /// Default generative-auditor endpoint (Sarvam chat completions).
 const DEFAULT_BASE_URL: &str = "https://api.sarvam.ai/v2";
@@ -44,10 +44,9 @@ impl LlmConfig {
         }
     }
 
-    /// Resolve the generative auditor from CLI flags and `.env` / environment variables.
-    /// The only provider is Sarvam:
+    /// Resolve the generative auditor from CLI flags and `.env` / environment variables:
     /// - `LLM_BASE_URL` (default `https://api.sarvam.ai/v2`)
-    /// - `SARVAM_API_KEY` (a `--llm-key` flag still overrides it)
+    /// - `LLM_API_KEY` / `ANTIBLUFF_LLM_API_KEY` / `SARVAM_API_KEY` (`--llm-key` overrides all)
     /// - `LLM_MODEL` (default `deepseekv4.1-flash-1017`)
     /// - `LLM_TEMPERATURE`
     /// - `LLM_MAX_SLICES`
@@ -77,6 +76,8 @@ impl LlmConfig {
         let api_key = api_key_override
             .filter(|s| !s.trim().is_empty())
             .map(str::to_string)
+            .or_else(|| non_empty_env("LLM_API_KEY"))
+            .or_else(|| non_empty_env("ANTIBLUFF_LLM_API_KEY"))
             .or_else(|| non_empty_env("SARVAM_API_KEY"));
 
         let model = model_override
@@ -104,7 +105,7 @@ impl LlmConfig {
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(120);
 
-        let is_local = base_url.contains("localhost") || base_url.contains("127.0.0.1");
+        let is_local = is_loopback(&base_url);
         let enabled = api_key.is_some() || is_local;
 
         let (reasoning_effort, max_tokens) = if sarvam {
@@ -181,7 +182,7 @@ impl LlmConfig {
         let max_slices = max_slices.max(1);
         let timeout_secs = timeout_secs.max(1);
 
-        let is_local = base_url.contains("localhost") || base_url.contains("127.0.0.1");
+        let is_local = is_loopback(&base_url);
         let enabled = api_key.is_some() || is_local;
 
         let (reasoning_effort, max_tokens) = if sarvam {
