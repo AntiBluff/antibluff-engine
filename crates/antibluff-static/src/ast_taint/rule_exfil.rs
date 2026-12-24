@@ -131,6 +131,7 @@ pub(super) fn evaluate_exfil_rule(ctx: &ScopeCtx<'_>, out: &mut AstAnalysisOutpu
         && has_argument_level_flow_filtered(
             ctx.scope_node,
             f.src_bytes,
+            ctx.sym_table,
             &[ENV_CRED_SOURCE_PATTERNS, BROWSER_PRIV_SOURCE_PATTERNS].concat(),
             NETWORK_SINK_PATTERNS,
             &is_sensitive_payload_source_text,

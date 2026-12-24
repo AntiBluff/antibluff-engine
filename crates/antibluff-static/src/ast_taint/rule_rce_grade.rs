@@ -47,6 +47,7 @@ pub(super) fn grade_and_emit_rce(
         && has_argument_level_flow(
             ctx.scope_node,
             f.src_bytes,
+            ctx.sym_table,
             &rce_source_pats,
             &[EXEC_SINK_PATTERNS, &["exec(", "Function(", "require("]].concat(),
         );
@@ -122,7 +123,9 @@ pub(super) fn grade_and_emit_rce(
         existing.rule_id == "AST-TAINT-RCE-001"
             && existing.file_path.as_deref() == Some(f.relative_path)
             && existing.start_line == Some(ctx.start_line)
-            && existing.end_line.is_some_and(|e| e.abs_diff(ctx.end_line) <= 1)
+            && existing
+                .end_line
+                .is_some_and(|e| e.abs_diff(ctx.end_line) <= 1)
             && existing.evidence_snippet.as_deref() == Some(snippet_trunc.as_str())
     });
     if duplicate_on_same_scope {

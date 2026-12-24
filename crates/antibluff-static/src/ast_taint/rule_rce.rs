@@ -61,6 +61,7 @@ pub(super) fn evaluate_rce_rule(ctx: &ScopeCtx<'_>, out: &mut AstAnalysisOutput)
         has_argument_level_flow(
             ctx.scope_node,
             f.src_bytes,
+            ctx.sym_table,
             &dropper_source_pats,
             &[
                 "eval(",

@@ -87,30 +87,57 @@ pub(crate) fn normalize_aliased_expression(expr: &str, sym_table: &SymbolTable) 
         out = fold_and_normalize_syntax(&out);
     }
 
-    // 2. Substitute module and function aliases (`mod.get` -> `http.get`, `send(...)` -> `http.get(...)`)
+    // 2. Substitute module and function aliases (`mod.get` -> `http.get`, `send(...)` -> `http.get(...)`,
+    //    `r("child_process")` -> `require("child_process")`, `new S()` -> `new net.Socket()`).
+    //    Run up to 4 fixed-point passes so multi-hop minified chains (`z -> c.exec`, `c -> child_process`)
+    //    resolve regardless of alphabetical key order.
     if !sym_table.aliases.is_empty() {
-        for (alias, canonical) in &sym_table.aliases {
-            if !out.contains(alias.as_str()) {
-                continue;
+        for _pass in 0..4 {
+            let prev = out.clone();
+            let (leading_kw, body) = if let Some(rest) = out.strip_prefix("new ") {
+                ("new ", rest.trim_start())
+            } else if let Some(rest) = out.strip_prefix("await ") {
+                ("await ", rest.trim_start())
+            } else {
+                ("", out.as_str())
+            };
+            let mut next_body = body.to_string();
+            for (alias, canonical) in &sym_table.aliases {
+                if alias == canonical || !next_body.contains(alias.as_str()) {
+                    continue;
+                }
+                if next_body == *alias {
+                    next_body = canonical.clone();
+                    continue;
+                }
+                let dot_prefix = format!("{}.", alias);
+                if let Some(rest) = next_body.strip_prefix(&dot_prefix) {
+                    next_body = format!("{}.{}", canonical, rest);
+                }
+                let brk_prefix = format!("{}[", alias);
+                if let Some(rest) = next_body.strip_prefix(&brk_prefix) {
+                    next_body = format!("{}[{}", canonical, rest);
+                }
+                let call_prefix = format!("{}(", alias);
+                if let Some(rest) = next_body.strip_prefix(&call_prefix) {
+                    next_body = format!("{}({}", canonical, rest);
+                }
+                let getattr_prefix = format!("getattr({},", alias);
+                if next_body.contains(&getattr_prefix) {
+                    next_body =
+                        next_body.replace(&getattr_prefix, &format!("getattr({},", canonical));
+                }
             }
-            let dot_prefix = format!("{}.", alias);
-            if let Some(rest) = out.strip_prefix(&dot_prefix) {
-                out = format!("{}.{}", canonical, rest);
-            }
-            let brk_prefix = format!("{}[", alias);
-            if let Some(rest) = out.strip_prefix(&brk_prefix) {
-                out = format!("{}[{}", canonical, rest);
-            }
-            let call_prefix = format!("{}(", alias);
-            if let Some(rest) = out.strip_prefix(&call_prefix) {
-                out = format!("{}({}", canonical, rest);
-            }
-            let getattr_prefix = format!("getattr({},", alias);
-            if out.contains(&getattr_prefix) {
-                out = out.replace(&getattr_prefix, &format!("getattr({},", canonical));
+            out = if leading_kw.is_empty() {
+                next_body
+            } else {
+                format!("{}{}", leading_kw, next_body)
+            };
+            out = fold_and_normalize_syntax(&out);
+            if out == prev {
+                break;
             }
         }
-        out = fold_and_normalize_syntax(&out);
     }
 
     out

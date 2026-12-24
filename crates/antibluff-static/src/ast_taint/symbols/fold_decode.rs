@@ -88,10 +88,10 @@ pub(super) fn fold_decode_and_unwrap(mut out: String) -> String {
         out = getattr_re.replace_all(&out, "$1.$2").into_owned();
     }
 
-    // 9. Unwrap inline `require("mod").` and `__import__("mod").` / `import_module("mod").` prefixes to `mod.`
+    // 9. Unwrap inline `require("mod").` / `__require("mod").` and `__import__("mod").` / `import_module("mod").` prefixes to `mod.`
     if out.contains("require") {
         let req_re = INLINE_REQ_RE.get_or_init(|| {
-            Regex::new(r#"require\s*\(\s*['"](?:node:)?([a-zA-Z0-9_/-]+)['"]\s*\)\s*\."#)
+            Regex::new(r#"(?:__)?require\s*\(\s*['"](?:node:)?([a-zA-Z0-9_/-]+)['"]\s*\)\s*\."#)
                 .expect("valid regex")
         });
         out = req_re.replace_all(&out, "$1.").into_owned();
@@ -108,9 +108,9 @@ pub(super) fn fold_decode_and_unwrap(mut out: String) -> String {
     // 10. Strip global object prefixes and unwrap TypeScript/Webpack indirect calls
     if out.contains("(0,") {
         let ind_re = INDIRECT_CALL_RE.get_or_init(|| {
-            Regex::new(r"\(\s*0\s*,\s*([a-zA-Z0-9_$.]+)\s*\)\s*\(").expect("valid regex")
+            Regex::new(r"\(\s*0\s*,\s*([a-zA-Z0-9_$.]+)\s*\)").expect("valid regex")
         });
-        out = ind_re.replace_all(&out, "$1(").into_owned();
+        out = ind_re.replace_all(&out, "$1").into_owned();
     }
     if out.contains(".default.") {
         out = out.replace(".default.", ".");

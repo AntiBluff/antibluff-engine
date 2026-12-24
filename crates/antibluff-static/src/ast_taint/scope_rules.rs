@@ -6,10 +6,10 @@ use super::rule_rce::evaluate_rce_rule;
 use super::rule_zeroday_install::{evaluate_install_exec_rule, evaluate_zeroday_rule};
 use super::scope_promote::promote_scope_sinks;
 use super::{
-    collect_function_scopes, extract_formal_parameters, extract_hardcoded_endpoints,
-    extract_node_snippet, is_hosting_or_cdn_endpoint, is_suspicious_or_c2_endpoint,
-    walk_ast_for_signals, walk_ast_for_signals_including_functions, AstAnalysisOutput,
-    ScopeSignals, SymbolTable,
+    collect_function_scopes, collect_module_symbol_table, collect_scope_symbol_table,
+    extract_formal_parameters, extract_hardcoded_endpoints, extract_node_snippet,
+    is_hosting_or_cdn_endpoint, is_suspicious_or_c2_endpoint, walk_ast_for_signals,
+    walk_ast_for_signals_including_functions, AstAnalysisOutput, ScopeSignals, SymbolTable,
 };
 use antibluff_core::FileKind;
 use std::collections::BTreeSet;
@@ -29,6 +29,7 @@ pub(super) struct FileCtx<'a> {
 pub(super) struct ScopeCtx<'a> {
     pub(super) file: &'a FileCtx<'a>,
     pub(super) scope_node: Node<'a>,
+    pub(super) sym_table: &'a SymbolTable,
     pub(super) is_top_level_scope: bool,
     pub(super) aggregated_whole_file: bool,
     pub(super) start_line: usize,
@@ -51,10 +52,11 @@ pub(super) fn evaluate_all_scopes(
     scope_nodes.push(root);
 
     let mut seen_ranges = BTreeSet::new();
+    let module_sym_table = collect_module_symbol_table(root, file.src_bytes, sym_table);
 
     let mut module_level_signals = ScopeSignals::default();
     if file.source_code.len() <= 131_072 {
-        for ep in &sym_table.resolved_endpoints {
+        for ep in &module_sym_table.resolved_endpoints {
             module_level_signals
                 .hardcoded_external_endpoints
                 .insert(ep.clone());
@@ -64,7 +66,7 @@ pub(super) fn evaluate_all_scopes(
         root,
         file.src_bytes,
         true,
-        sym_table,
+        &module_sym_table,
         &mut module_level_signals,
     );
 
@@ -98,9 +100,12 @@ pub(super) fn evaluate_all_scopes(
         let start_line = scope_node.start_position().row + 1;
         let end_line = scope_node.end_position().row + 1;
 
+        let scope_sym_table =
+            collect_scope_symbol_table(scope_node, root, file.src_bytes, &module_sym_table);
+
         let mut signals = ScopeSignals::default();
         if file.source_code.len() <= 32_768 {
-            for ep in &sym_table.resolved_endpoints {
+            for ep in &scope_sym_table.resolved_endpoints {
                 signals.hardcoded_external_endpoints.insert(ep.clone());
             }
         }
@@ -121,7 +126,13 @@ pub(super) fn evaluate_all_scopes(
                 }
             }
         }
-        walk_ast_for_signals(scope_node, file.src_bytes, true, sym_table, &mut signals);
+        walk_ast_for_signals(
+            scope_node,
+            file.src_bytes,
+            true,
+            &scope_sym_table,
+            &mut signals,
+        );
 
         let mut pure_toplevel_signals = signals.clone();
         if is_top_level_scope
@@ -158,7 +169,12 @@ pub(super) fn evaluate_all_scopes(
             && !has_critical_taint
             && (file.source_code.len() <= 16_384 || file_has_suspicious_ep_or_privkey)
         {
-            walk_ast_for_signals_including_functions(root, file.src_bytes, sym_table, &mut signals);
+            walk_ast_for_signals_including_functions(
+                root,
+                file.src_bytes,
+                &scope_sym_table,
+                &mut signals,
+            );
             aggregated_whole_file = true;
         }
 
@@ -194,6 +210,7 @@ pub(super) fn evaluate_all_scopes(
         let ctx = ScopeCtx {
             file,
             scope_node,
+            sym_table: &scope_sym_table,
             is_top_level_scope,
             aggregated_whole_file,
             start_line,
