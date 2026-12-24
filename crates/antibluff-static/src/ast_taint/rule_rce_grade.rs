@@ -47,6 +47,7 @@ pub(super) fn grade_and_emit_rce(
         && has_argument_level_flow(
             ctx.scope_node,
             f.src_bytes,
+            ctx.sym_table,
             &rce_source_pats,
             &[
                 EXEC_SINK_PATTERNS,

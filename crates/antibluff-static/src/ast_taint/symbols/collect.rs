@@ -6,7 +6,7 @@ use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct SymbolTable {
     /// Module/method/expression aliases (`cp` -> `child_process`, `send` -> `http.get`)
     pub(crate) aliases: BTreeMap<String, String>,

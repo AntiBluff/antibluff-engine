@@ -1,6 +1,9 @@
 //! Identifier-boundary API matching and intra-scope argument-level dataflow.
 
-use super::super::{collect_assignments, collect_identifiers, identifier_tokens, visit_sink_calls};
+use super::super::{
+    collect_assignments, collect_identifiers, identifier_tokens, normalize_aliased_expression,
+    visit_sink_calls, SymbolTable,
+};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -45,10 +48,11 @@ pub(crate) fn contains_api_token(expr: &str, pat: &str) -> bool {
 pub(crate) fn has_argument_level_flow(
     scope: Node<'_>,
     src: &[u8],
+    sym_table: &SymbolTable,
     source_pats: &[&str],
     sink_pats: &[&str],
 ) -> bool {
-    has_argument_level_flow_filtered(scope, src, source_pats, sink_pats, &|_| true)
+    has_argument_level_flow_filtered(scope, src, sym_table, source_pats, sink_pats, &|_| true)
 }
 
 /// Like [`has_argument_level_flow`], but a text fragment only counts as a taint source when it
@@ -58,12 +62,19 @@ pub(crate) fn has_argument_level_flow(
 pub(crate) fn has_argument_level_flow_filtered(
     scope: Node<'_>,
     src: &[u8],
+    sym_table: &SymbolTable,
     source_pats: &[&str],
     sink_pats: &[&str],
     source_filter: &dyn Fn(&str) -> bool,
 ) -> bool {
-    let is_source_text =
-        |t: &str| source_pats.iter().any(|p| contains_api_token(t, p)) && source_filter(t);
+    let is_source_text = |t: &str| {
+        let raw_match = source_pats.iter().any(|p| contains_api_token(t, p)) && source_filter(t);
+        if raw_match || (sym_table.aliases.is_empty() && sym_table.string_consts.is_empty()) {
+            return raw_match;
+        }
+        let norm = normalize_aliased_expression(t.trim(), sym_table);
+        source_pats.iter().any(|p| contains_api_token(&norm, p)) && source_filter(&norm)
+    };
 
     let mut assignments: Vec<(Vec<String>, String)> = Vec::new();
     collect_assignments(scope, src, &mut assignments);
@@ -88,7 +99,7 @@ pub(crate) fn has_argument_level_flow_filtered(
     }
 
     let mut found = false;
-    visit_sink_calls(scope, src, sink_pats, &mut |args: Node<'_>| {
+    visit_sink_calls(scope, src, sym_table, sink_pats, &mut |args: Node<'_>| {
         if found {
             return;
         }

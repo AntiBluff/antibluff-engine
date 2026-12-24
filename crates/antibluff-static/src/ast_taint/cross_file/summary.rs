@@ -1,6 +1,9 @@
 //! Per-file module summary extraction and thread-local parser/summary cache.
 
-use super::super::{collect_symbol_table, walk_ast_for_signals_including_functions, ScopeSignals};
+use super::super::{
+    collect_module_symbol_table, collect_symbol_table, walk_ast_for_signals_including_functions,
+    ScopeSignals,
+};
 use antibluff_core::FileKind;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -124,7 +127,8 @@ pub(crate) fn module_summary_from_tree(
 ) -> FileModuleSummary {
     let lower_path = relative_path.to_ascii_lowercase();
     let src_bytes = source_code.as_bytes();
-    let sym_table = collect_symbol_table(source_code);
+    let sym_table =
+        collect_module_symbol_table(root, src_bytes, &collect_symbol_table(source_code));
 
     let mut signals = ScopeSignals::default();
     for ep in &sym_table.resolved_endpoints {

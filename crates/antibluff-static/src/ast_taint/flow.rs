@@ -3,6 +3,7 @@
 mod dynamic_fn;
 mod exec_literal;
 
+use super::{normalize_aliased_expression, SymbolTable};
 use regex::Regex;
 use std::sync::OnceLock;
 use tree_sitter::Node;
@@ -86,6 +87,7 @@ pub(super) fn callee_matches_sink(callee: &str, sink_pats: &[&str]) -> bool {
 pub(super) fn visit_sink_calls(
     node: Node<'_>,
     src: &[u8],
+    sym_table: &SymbolTable,
     sink_pats: &[&str],
     on_match: &mut dyn FnMut(Node<'_>),
 ) {
@@ -99,7 +101,10 @@ pub(super) fn visit_sink_calls(
         if let (Some(c), Some(a)) = (callee, args) {
             if let Ok(ct) = c.utf8_text(src) {
                 let compact: String = ct.split_whitespace().collect();
-                if callee_matches_sink(&compact, sink_pats) {
+                let normalized = normalize_aliased_expression(&compact, sym_table);
+                if callee_matches_sink(&compact, sink_pats)
+                    || callee_matches_sink(&normalized, sink_pats)
+                {
                     on_match(a);
                 }
             }
@@ -107,7 +112,7 @@ pub(super) fn visit_sink_calls(
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        visit_sink_calls(child, src, sink_pats, on_match);
+        visit_sink_calls(child, src, sym_table, sink_pats, on_match);
     }
 }
 
