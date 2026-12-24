@@ -1,3 +1,5 @@
+#[path = "e2e_pipeline/batch_cli.rs"]
+mod batch_cli;
 #[path = "e2e_pipeline/binary_ghidra.rs"]
 mod binary_ghidra;
 #[path = "e2e_pipeline/npm_pypi_crx.rs"]

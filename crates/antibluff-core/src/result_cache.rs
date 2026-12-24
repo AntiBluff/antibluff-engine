@@ -8,6 +8,7 @@
 //! another process is left untouched and this process caches in memory only.
 
 mod disk;
+mod sharded;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 pub use disk::default_cache_dir;
+pub use sharded::ShardedResultCache;
 
 const TABLE: redb::TableDefinition<&str, &[u8]> = redb::TableDefinition::new("entries");
 

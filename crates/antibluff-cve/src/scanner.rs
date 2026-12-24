@@ -4,9 +4,11 @@ use crate::postprocess::{
     deduplicate_osv_alias_findings, downgrade_declared_dep_mal_for_non_installing_ecosystems,
     osv_incomplete_finding,
 };
-use crate::targets::{collect_query_targets, range_dependencies, MAX_RANGE_DEPENDENCIES};
+use crate::targets::{
+    collect_query_targets, is_concrete_version, range_dependencies, MAX_RANGE_DEPENDENCIES,
+};
 use crate::types::{targets_confirmed, CveRepository, PackageQueryTarget};
-use antibluff_core::{ExtractedArtifact, Finding};
+use antibluff_core::{ExtractedArtifact, Finding, TargetSpec};
 use anyhow::Result;
 use futures::future::join_all;
 use serde_json::Value;
@@ -49,6 +51,24 @@ impl CveScanner {
 
     pub fn set_online_osv_fallback(&mut self, enabled: bool) {
         self.online_osv_fallback = enabled;
+    }
+
+    /// Pre-warm the in-memory OSV query cache for a batch of targets using
+    /// `/v1/querybatch` (100 targets per HTTP request).
+    ///
+    /// Returns the number of unique pinned package targets confirmed by OSV.
+    /// Subsequent per-artifact `scan_artifact` calls on the same `CveScanner`
+    /// instance hit the warm cache directly instead of issuing 1-item requests.
+    pub async fn prewarm_targets(&self, specs: &[TargetSpec]) -> usize {
+        if !self.online_osv_fallback || specs.is_empty() {
+            return 0;
+        }
+        let targets = extract_prewarm_targets(specs);
+        if targets.is_empty() {
+            return 0;
+        }
+        let (_id_lists, confirmed) = self.osv.osv_ids_for_targets(&targets).await;
+        confirmed.into_iter().filter(|ok| *ok).count()
     }
 
     pub async fn scan_artifact(&self, artifact: &ExtractedArtifact) -> Result<Vec<Finding>> {
@@ -235,4 +255,37 @@ fn finding_dedup_key(finding: &Finding) -> String {
         finding.rule_id,
         finding.evidence_snippet.as_deref().unwrap_or("")
     )
+}
+
+/// Extract deduplicated OSV query targets from a batch of [`TargetSpec`]s that
+/// have an OSV-covered ecosystem and a concrete pinned version.
+pub(crate) fn extract_prewarm_targets(specs: &[TargetSpec]) -> Vec<PackageQueryTarget> {
+    let mut seen = HashSet::new();
+    let mut targets = Vec::new();
+    for spec in specs {
+        if spec.local_path.is_some() {
+            continue;
+        }
+        let Some(eco_str) = spec.ecosystem.osv_name() else {
+            continue;
+        };
+        let Some(version) = spec.version.as_deref() else {
+            continue;
+        };
+        if !is_concrete_version(version) {
+            continue;
+        }
+        let key = format!("{eco_str}:{}:{version}", spec.name);
+        if seen.insert(key) {
+            targets.push(PackageQueryTarget {
+                pkg_name: spec.name.clone(),
+                version: version.to_string(),
+                osv_ecosystem: eco_str.to_string(),
+                origin_file: None,
+                is_direct: true,
+                cross_ecosystem_probe: false,
+            });
+        }
+    }
+    targets
 }

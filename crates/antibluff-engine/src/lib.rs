@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 mod agent_stage;
+pub mod batch;
 mod curated;
 mod deterministic_stages;
 mod jev_inputs;
@@ -21,6 +22,7 @@ mod provenance_stage;
 mod referenced_comfyui;
 mod semantic_stage;
 
+pub use batch::{BatchConfig, BatchOutcome, BatchStatus, BatchSummary, BatchTarget, ReportCache};
 pub use jev_stage::JevPackageOutcome;
 
 /// Identifier of the detection logic in this build: the crate version plus a hash of the
@@ -147,6 +149,12 @@ impl ScanPipeline {
         }
         self.skills_digest = catalog.digest.clone();
         self
+    }
+
+    /// Directory used by this pipeline for artifact extracts and `redb` caches.
+    #[must_use]
+    pub fn cache_dir(&self) -> &Path {
+        &self.fetcher.config().cache_dir
     }
 
     /// sha256 of the detection skills this pipeline carries; empty when none.

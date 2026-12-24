@@ -177,6 +177,7 @@ dependencies = [
  "antibluff-static",
  "anyhow",
  "chrono",
+ "hex",
  "regex",
  "serde",
  "serde_json",
@@ -184,6 +185,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "walkdir",
 ]
 
 [[package]]

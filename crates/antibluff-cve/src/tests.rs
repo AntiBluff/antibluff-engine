@@ -113,3 +113,33 @@ mod declared_dep_tests {
         assert_eq!(findings[0].severity, Severity::Critical);
     }
 }
+
+mod prewarm_tests {
+    use crate::scanner::extract_prewarm_targets;
+    use antibluff_core::TargetSpec;
+
+    #[test]
+    fn extracts_deduplicated_pinned_osv_targets_and_skips_unversioned_or_non_osv() {
+        let specs = vec![
+            TargetSpec::parse("npm:lodash@4.17.21").unwrap(),
+            TargetSpec::parse("npm:lodash@4.17.21").unwrap(),
+            TargetSpec::parse("pypi:requests==2.32.3").unwrap(),
+            TargetSpec::parse("npm:express").unwrap(),
+            TargetSpec::parse("vscode:ms-vscode.cpptools@1.35.6").unwrap(),
+            TargetSpec::parse("obsidian:dataview@0.5.67").unwrap(),
+            TargetSpec::parse("insomnia:insomnia-plugin-default-headers@3.6.0").unwrap(),
+        ];
+
+        let targets = extract_prewarm_targets(&specs);
+        assert_eq!(targets.len(), 3);
+        assert_eq!(targets[0].osv_ecosystem, "npm");
+        assert_eq!(targets[0].pkg_name, "lodash");
+        assert_eq!(targets[0].version, "4.17.21");
+        assert_eq!(targets[1].osv_ecosystem, "PyPI");
+        assert_eq!(targets[1].pkg_name, "requests");
+        assert_eq!(targets[1].version, "2.32.3");
+        assert_eq!(targets[2].osv_ecosystem, "npm");
+        assert_eq!(targets[2].pkg_name, "insomnia-plugin-default-headers");
+        assert_eq!(targets[2].version, "3.6.0");
+    }
+}

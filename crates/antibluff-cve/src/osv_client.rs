@@ -47,8 +47,8 @@ impl OsvClient {
         let ttl = Duration::from_secs(CVE_CACHE_SECS);
         Self {
             client,
-            vuln_docs: Arc::new(TimedCache::new(ttl, 8192)),
-            query_ids: Arc::new(TimedCache::new(ttl, 8192)),
+            vuln_docs: Arc::new(TimedCache::new(ttl, 32_768)),
+            query_ids: Arc::new(TimedCache::new(ttl, 32_768)),
         }
     }
 

@@ -25,6 +25,9 @@ pub enum Commands {
     /// Fetch, unpack, reverse, and scan one or more targets (npm:, pypi:, brew:, ext:, obsidian:, omz:, insomnia:, figma:, vscode:, cursor:, comfyui:, URL, or local path)
     Scan(ScanArgs),
 
+    /// Scan many targets in parallel inside one process with shared caches and batched OSV queries
+    ScanBatch(ScanBatchArgs),
+
     /// Verify local reverse-engineering toolchain (Ghidra Headless, Java, Tree-sitter, YARA, LLM config)
     Doctor,
 
@@ -59,6 +62,58 @@ pub struct ScanArgs {
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 
+    #[command(flatten)]
+    pub common: CommonScanFlags,
+}
+
+#[derive(Args, Debug)]
+pub struct ScanBatchArgs {
+    /// Path to a JSONL file (objects with `"target"`, `"spec"`, or `"package"` field) or a plain-text file (one target per line; blank lines and `#` comments ignored)
+    #[arg(long)]
+    pub targets: PathBuf,
+
+    /// Maximum number of targets to scan concurrently in-process
+    #[arg(short, long, default_value_t = 4)]
+    pub jobs: usize,
+
+    /// Optional output JSONL file path (streams one JSON object per completed target; defaults to stdout)
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+
+    /// Resume an interrupted batch by skipping targets already marked `"status": "ok"` in `--output`
+    #[arg(long)]
+    pub resume: bool,
+
+    /// Optional per-target wall-clock timeout in seconds
+    #[arg(long)]
+    pub timeout: Option<u64>,
+
+    /// Override the on-disk cache directory for artifacts and redb caches
+    #[arg(long, env = "ANTIBLUFF_CACHE_DIR")]
+    pub cache_dir: Option<PathBuf>,
+
+    /// Number of redb shards for the shared batch report cache (1 = single report-cache.redb file)
+    #[arg(long, default_value_t = 1)]
+    pub cache_shards: usize,
+
+    /// Disable package-level report caching (stage-level caches still apply)
+    #[arg(long)]
+    pub no_report_cache: bool,
+
+    /// Disable upfront OSV `/v1/querybatch` pre-warming for pinned targets
+    #[arg(long)]
+    pub no_osv_prewarm: bool,
+
+    /// Optional JSON file path to write the aggregate batch summary
+    #[arg(long)]
+    pub summary_output: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub common: CommonScanFlags,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct CommonScanFlags {
     /// Disable Ghidra headless binary decompilation (Goblin fast triage still runs)
     #[arg(long)]
     pub no_ghidra: bool,

@@ -1,3 +1,4 @@
+mod batch;
 mod bench;
 mod cli;
 mod doctor;
@@ -34,5 +35,6 @@ async fn main() -> Result<()> {
         Commands::Rules => rules::run_rules(),
         Commands::BenchCorpus { action } => bench::run_bench(action).await,
         Commands::Scan(args) => scan::run_scan(args).await,
+        Commands::ScanBatch(args) => batch::run_scan_batch(args).await,
     }
 }

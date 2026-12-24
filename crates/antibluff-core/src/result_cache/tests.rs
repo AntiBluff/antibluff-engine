@@ -1,4 +1,4 @@
-use super::{ResultCache, TABLE};
+use super::{ResultCache, ShardedResultCache, TABLE};
 use std::path::Path;
 
 #[cfg(unix)]
@@ -104,4 +104,59 @@ fn unreadable_file_is_replaced() {
     drop(cache);
     let reopened = ResultCache::open(&path, 8);
     assert_eq!(reopened.get_json::<u32>("key"), Some(5));
+}
+
+#[test]
+fn sharded_cache_single_shard_matches_single_file_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = ShardedResultCache::open(dir.path(), "report-cache", 1, 64);
+    assert_eq!(cache.shard_count(), 1);
+    assert!(cache.is_persistent());
+    cache.insert_json("pkg-a", &101u32);
+    drop(cache);
+
+    assert!(dir.path().join("report-cache.redb").exists());
+    let single = ResultCache::open(dir.path().join("report-cache.redb"), 64);
+    assert_eq!(single.get_json::<u32>("pkg-a"), Some(101));
+}
+
+#[test]
+fn sharded_cache_routes_deterministically_and_handles_concurrent_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let cache =
+            std::sync::Arc::new(ShardedResultCache::open(dir.path(), "report-cache", 4, 256));
+        assert_eq!(cache.shard_count(), 4);
+        assert!(cache.is_persistent());
+
+        let handles: Vec<_> = (0..4)
+            .map(|worker| {
+                let cache = std::sync::Arc::clone(&cache);
+                std::thread::spawn(move || {
+                    for i in 0..25u32 {
+                        let key = format!("worker-{worker}-item-{i}");
+                        cache.insert_json(&key, &(worker * 100 + i));
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+    }
+
+    for idx in 0..4 {
+        assert!(dir
+            .path()
+            .join(format!("report-cache-shard-{idx:02}.redb"))
+            .exists());
+    }
+
+    let reopened = ShardedResultCache::open(dir.path(), "report-cache", 4, 256);
+    for worker in 0..4u32 {
+        for i in 0..25u32 {
+            let key = format!("worker-{worker}-item-{i}");
+            assert_eq!(reopened.get_json::<u32>(&key), Some(worker * 100 + i));
+        }
+    }
 }

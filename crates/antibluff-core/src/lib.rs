@@ -5,7 +5,7 @@ pub mod result_cache;
 pub mod sarif;
 
 pub use cpu_time::CpuTimeSample;
-pub use result_cache::{default_cache_dir, ResultCache};
+pub use result_cache::{default_cache_dir, ResultCache, ShardedResultCache};
 
 pub use models::*;
 pub use pipeline::*;
