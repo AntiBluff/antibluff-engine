@@ -17,5 +17,8 @@ mod layers;
 mod verify;
 
 pub use catalogs::{global_catalogs, UnifiedTrustedCatalogs, VerifiedProviderMatch};
-pub use layers::{has_hard_compromise_invariant, verify_trusted_provider_findings};
+pub use layers::{
+    deescalate_trusted_provider_binary_findings, has_hard_compromise_invariant,
+    has_hard_compromise_invariant_in_findings, verify_trusted_provider_findings,
+};
 pub(crate) use verify::{extract_http_urls, verify_artifact_provenance};

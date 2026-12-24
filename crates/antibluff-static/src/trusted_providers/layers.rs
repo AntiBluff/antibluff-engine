@@ -10,10 +10,12 @@ use std::fs;
 
 /// Perform Two-Layer In-Depth Verification when an artifact belongs to a Verified Trusted Provider:
 /// - Layer 1 (Hard Compromise Invariant Gate): Never relaxes any package with obfuscation (`DEOBF-*`),
-///   phantom dependencies, `.pth` persistence, YARA/binary hits, credential exfiltration, high-risk
-///   shell commands (`curl`, `wget`, `npm install -g`, `eval`), wiper prompts, or C2/webhook/IP URLs.
-/// - Layer 2 (Operational Verification): Clears legitimate build/symlink/funding hooks and first-party
-///   binary downloaders that only contact the provider's verified domains and touch zero credentials.
+///   phantom dependencies, `.pth` persistence, YARA hits, High/Critical binary/Ghidra findings
+///   (`BIN-*`/`GHIDRA-*`), credential exfiltration, high-risk shell commands (`curl`, `wget`,
+///   `npm install -g`, `eval`), wiper prompts, or C2/webhook/IP URLs.
+/// - Layer 2 (Operational Verification): Clears legitimate build/symlink/funding hooks, first-party
+///   binary downloaders that only contact the provider's verified domains and touch zero credentials,
+///   and Low/Medium capability-only binary/Ghidra triage signals.
 pub fn verify_trusted_provider_findings(
     artifact: &ExtractedArtifact,
     combined: &mut StaticScanOutput,
@@ -68,10 +70,46 @@ pub fn verify_trusted_provider_findings(
 
         if rid == "MANIFEST-NPM-HOOK-001" && hooks_verified_safe {
             downgrade_for_trusted_provider(f);
+            continue;
+        }
+
+        if is_low_or_medium_binary_capability(f) && f.confidence > Confidence::Low {
+            downgrade_for_trusted_provider(f);
         }
     }
 
     Some(verified)
+}
+
+/// Layer 2 (Post-Binary): De-escalate Low/Medium capability-only `BIN-*` and `GHIDRA-*`
+/// findings on a Verified Trusted Provider when Layer 1 finds no hard compromise invariant across
+/// the combined Stage-2 and Stage-3 findings.
+///
+/// High/Critical binary and Ghidra findings trip Layer 1 and are never lowered; all binary and
+/// Ghidra forensic slices remain intact for Stage-4 semantic auditing.
+pub fn deescalate_trusted_provider_binary_findings(
+    artifact: &ExtractedArtifact,
+    findings: &mut [Finding],
+) -> usize {
+    if has_hard_compromise_invariant_in_findings(artifact, findings) {
+        return 0;
+    }
+    let mut lowered = 0;
+    for f in findings.iter_mut() {
+        if is_low_or_medium_binary_capability(f) && f.confidence > Confidence::Low {
+            downgrade_for_trusted_provider(f);
+            lowered += 1;
+        }
+    }
+    lowered
+}
+
+fn is_binary_or_ghidra_rule(rule_id: &str) -> bool {
+    rule_id.starts_with("BIN-") || rule_id.starts_with("GHIDRA-")
+}
+
+fn is_low_or_medium_binary_capability(f: &Finding) -> bool {
+    is_binary_or_ghidra_rule(f.rule_id.as_str()) && f.severity < Severity::High
 }
 
 /// De-escalate a finding on a verified-provider artifact to Low confidence so it stays visible in
@@ -93,11 +131,22 @@ pub fn has_hard_compromise_invariant(
     artifact: &ExtractedArtifact,
     combined: &StaticScanOutput,
 ) -> bool {
-    for f in &combined.findings {
+    has_hard_compromise_invariant_in_findings(artifact, &combined.findings)
+}
+
+/// Layer 1: Check whether any hard supply-chain compromise invariant is present across
+/// an arbitrary finding slice (including Stage-3 binary and Ghidra findings).
+pub fn has_hard_compromise_invariant_in_findings(
+    artifact: &ExtractedArtifact,
+    findings: &[Finding],
+) -> bool {
+    for f in findings {
         let rid = f.rule_id.as_str();
         if rid.starts_with("DEOBF-")
             || rid.starts_with("YARA-")
-            || rid.starts_with("BIN-")
+            || (is_binary_or_ghidra_rule(rid)
+                && f.severity >= Severity::High
+                && f.confidence >= Confidence::Medium)
             || (rid == "MANIFEST-NPM-PHANTOM-DEP-001"
                 && !f.title.starts_with("Newly Injected")
                 && !f.title.starts_with("Circular Self-Referential")
