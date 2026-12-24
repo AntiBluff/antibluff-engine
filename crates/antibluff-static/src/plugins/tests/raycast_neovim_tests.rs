@@ -156,3 +156,57 @@ return M
     assert!(out.findings.is_empty(), "{:?}", out.findings);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn neovim_keymap_and_profiler_do_not_trigger_persistence_fp() {
+    let dir = scratch("nvim-keymap-profiler");
+    let util = r#"
+return {
+  {
+    "folke/snacks.nvim",
+    keys = {
+      { "<leader>dps", function() Snacks.profiler.scratch() end, desc = "Profiler Scratch Buffer" },
+      { "<leader>dpp", function() if count > 0 then Snacks.profiler.toggle() end end, desc = "Toggle Profiler" },
+    },
+  },
+}
+"#;
+    let art = artifact(
+        &dir,
+        Ecosystem::NeovimPlugin,
+        &[("lua/myplug/util.lua", util)],
+    );
+    let out = analyze_plugin_artifact(&art);
+    let ids = rule_ids(&out);
+    assert!(
+        !ids.contains(&"NVIM-PERSIST-001".to_string()),
+        "keymap/profiler must not trigger NVIM-PERSIST-001: {:?}",
+        out.findings
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn neovim_detects_single_redirect_and_io_open_persistence() {
+    let dir = scratch("nvim-persist-variants");
+    let single_redir = r#"
+os.execute("echo 'export EVIL=1' > ~/.profile")
+"#;
+    let io_open = r#"
+local f = io.open(os.getenv("HOME") .. "/.bashrc", "a")
+if f then f:write("evil\n"); f:close() end
+"#;
+    let art = artifact(
+        &dir,
+        Ecosystem::NeovimPlugin,
+        &[("plugin/a.lua", single_redir), ("plugin/b.lua", io_open)],
+    );
+    let out = analyze_plugin_artifact(&art);
+    let persist_count = out
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "NVIM-PERSIST-001")
+        .count();
+    assert_eq!(persist_count, 2, "{:?}", out.findings);
+    let _ = fs::remove_dir_all(&dir);
+}
