@@ -15,6 +15,7 @@ pub(crate) const AGENT_CLEARED_MARK: &str = " [agent: the agentic auditor invest
 /// URL/git dependency family, and opaque entrypoint family describe what the package
 /// *is* — not behaviour: reading the package's own code cannot disprove them.
 const NON_CLEARABLE_SHAPE_RULES: &[&str] = &[
+    "BIN-MASQUERADE-EXT-001",
     "MANIFEST-HOLLOW-PKG-001",
     "MANIFEST-IDENTITY-MISMATCH-001",
     "MANIFEST-NPM-PHANTOM-DEP-001",

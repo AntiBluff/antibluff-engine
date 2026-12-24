@@ -54,6 +54,13 @@ impl ScanPipeline {
         let mut agent_spend: Option<TokenSpend> = None;
         let mut agent_cleared_indexes: Vec<usize> = Vec::new();
 
+        let can_consensus_overrule = self.jev_auditor.config().overrule_static
+            && input.round1_undoubted
+            && !input.r2.failed
+            && super::round_is_undoubted(&input.r2.swept, &input.r2.round);
+        let already_blocked_unoverrulable = super::decide_helpers::unconditionally_blocked(&input.standing)
+            || (super::decide_helpers::blocks(&input.standing) && !can_consensus_overrule);
+
         let escalation = if hybrid_escalate {
             let jev_signals = render_jev_signals_for_agent(&answered);
             let mut agent_stage = self
@@ -73,7 +80,10 @@ impl ScanPipeline {
             agent_cleared_indexes = agent_stage.cleared_indexes;
             model_asked |= agent_stage.model_asked;
             EscalationOutput::default()
-        } else if input.outcome == JevPackageOutcome::Escalated && self.llm_auditor.is_enabled() {
+        } else if input.outcome == JevPackageOutcome::Escalated
+            && self.llm_auditor.is_enabled()
+            && !already_blocked_unoverrulable
+        {
             self.run_jev_escalation(
                 EscalationInput {
                     spec: input.spec,
@@ -96,6 +106,14 @@ impl ScanPipeline {
             )
             .await
         } else {
+            if input.outcome == JevPackageOutcome::Escalated
+                && self.llm_auditor.is_enabled()
+                && already_blocked_unoverrulable
+            {
+                input
+                    .counters
+                    .push(("llm_escalation_skipped_already_blocked", 1));
+            }
             EscalationOutput::default()
         };
         model_asked |= escalation.asked;

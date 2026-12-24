@@ -52,6 +52,168 @@ pub(super) fn inspect_npm_package_stubs(
         inspect_main_stub_and_passthrough(artifact, main_field, doc, non_meta_files, out);
     }
 
+    // Explicit dependency-confusion PoC or security-notice placeholder npm packages
+    if non_meta_files.len() <= 10
+        && !out
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "MANIFEST-HOLLOW-PKG-001")
+    {
+        let desc_lower = doc
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let kw_has_dep_confusion =
+            doc.get("keywords")
+                .and_then(Value::as_array)
+                .is_some_and(|arr| {
+                    arr.iter().any(|v| {
+                        v.as_str().is_some_and(|s| {
+                            let sl = s.to_ascii_lowercase();
+                            sl == "dependency-confusion" || sl == "dependency confusion"
+                        })
+                    })
+                });
+        if desc_lower.contains("dependency confusion")
+            || desc_lower.contains("dependency-confusion")
+            || kw_has_dep_confusion
+        {
+            out.findings.push(Finding {
+                rule_id: "MANIFEST-HOLLOW-PKG-001".to_string(),
+                title: "Dependency-Confusion PoC or Placeholder npm Package".to_string(),
+                description: format!(
+                    "Package '{}' metadata (`{pkg_json_rel_path}`) explicitly identifies it as a dependency-confusion PoC or namespace-claiming placeholder package.",
+                    artifact.resolved_name
+                ),
+                severity: Severity::High,
+                confidence: Confidence::High,
+                category: ThreatCategory::InstallHookExecution,
+                engine: DetectionEngine::ManifestAudit,
+                file_path: Some(pkg_json_rel_path.to_string()),
+                file_kind: None,
+                start_line: Some(1),
+                end_line: Some(1),
+                evidence_snippet: Some(text.chars().take(260).collect()),
+                cve_ids: vec![],
+                cwe_ids: vec!["CWE-829".to_string()],
+                remediation: Some(
+                    "Do not install dependency-confusion PoC or placeholder packages; pin internal scopes to your private registry."
+                        .to_string(),
+                ),
+            });
+        }
+    }
+
+    // Content-type masquerading in compact packages: HTML document shipped under a `.js`/`.mjs`/`.cjs` extension
+    if non_meta_files.len() <= 10
+        && !out
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "MANIFEST-HOLLOW-PKG-001" && f.severity >= Severity::High)
+    {
+        for f in non_meta_files {
+            let low = f.relative_path.to_ascii_lowercase();
+            let is_js_ext =
+                (low.ends_with(".js") || low.ends_with(".mjs") || low.ends_with(".cjs"))
+                    && !low.contains("/test")
+                    && !low.contains("/docs/")
+                    && !low.contains("/example");
+            if !is_js_ext || f.size_bytes < 64 || f.size_bytes > 65_536 {
+                continue;
+            }
+            if let Ok(raw) = std::fs::read(&f.absolute_path) {
+                let prefix = String::from_utf8_lossy(&raw[..raw.len().min(256)]);
+                let trimmed = prefix.trim_start_matches('\u{feff}').trim_start();
+                let low_head = trimmed.to_ascii_lowercase();
+                if low_head.starts_with("<!doctype html") || low_head.starts_with("<html") {
+                    out.findings.push(Finding {
+                        rule_id: "MANIFEST-HOLLOW-PKG-001".to_string(),
+                        title: format!(
+                            "HTML Document Masquerading Under JavaScript Extension (`{}`)",
+                            f.relative_path
+                        ),
+                        description: format!(
+                            "File '{}' in compact package '{}' carries a JavaScript extension but contains an HTML document (`<!doctype html>` / `<html>`), a signature of CDN/unpkg content-masquerading or broken takeover payloads.",
+                            f.relative_path, artifact.resolved_name
+                        ),
+                        severity: Severity::High,
+                        confidence: Confidence::High,
+                        category: ThreatCategory::BackdoorObfuscation,
+                        engine: DetectionEngine::ManifestAudit,
+                        file_path: Some(f.relative_path.clone()),
+                        file_kind: None,
+                        start_line: Some(1),
+                        end_line: Some(1),
+                        evidence_snippet: Some(trimmed.chars().take(180).collect()),
+                        cve_ids: vec![],
+                        cwe_ids: vec!["CWE-451".to_string(), "CWE-506".to_string()],
+                        remediation: Some(
+                            "Do not install packages shipping HTML pages disguised as JavaScript modules."
+                                .to_string(),
+                        ),
+                    });
+                    break;
+                }
+            }
+        }
+    }
+
+    // Hollow decoy module layout: >= 3 zero-byte .js/.ts source files under lib/ or src/ in a compact package
+    if non_meta_files.len() <= 20
+        && !out
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "MANIFEST-HOLLOW-PKG-001")
+    {
+        let empty_lib_js_count = non_meta_files
+            .iter()
+            .filter(|f| {
+                let low = f.relative_path.to_ascii_lowercase();
+                f.size_bytes == 0
+                    && (low.contains("/lib/")
+                        || low.starts_with("lib/")
+                        || low.contains("/src/")
+                        || low.starts_with("src/"))
+                    && !low.contains("/test")
+                    && !low.ends_with(".d.ts")
+                    && (low.ends_with(".js")
+                        || low.ends_with(".cjs")
+                        || low.ends_with(".mjs")
+                        || low.ends_with(".ts"))
+            })
+            .count();
+        if empty_lib_js_count >= 3 {
+            out.findings.push(Finding {
+                rule_id: "MANIFEST-HOLLOW-PKG-001".to_string(),
+                title: format!(
+                    "Hollow Decoy Module Structure ({empty_lib_js_count} Zero-Byte Source Modules)"
+                ),
+                description: format!(
+                    "Compact package '{}' ships {empty_lib_js_count} empty 0-byte JavaScript/TypeScript files inside `lib/` or `src/`, a structural signature of decoy scaffolding around a malicious dependency.",
+                    artifact.resolved_name
+                ),
+                severity: Severity::High,
+                confidence: Confidence::Medium,
+                category: ThreatCategory::InstallHookExecution,
+                engine: DetectionEngine::ManifestAudit,
+                file_path: Some(pkg_json_rel_path.to_string()),
+                file_kind: None,
+                start_line: Some(1),
+                end_line: Some(1),
+                evidence_snippet: Some(format!(
+                    "{empty_lib_js_count} zero-byte source modules under lib/ or src/"
+                )),
+                cve_ids: vec![],
+                cwe_ids: vec!["CWE-829".to_string()],
+                remediation: Some(
+                    "Inspect declared dependencies for payload delegation; legitimate packages do not ship clusters of 0-byte library modules."
+                        .to_string(),
+                ),
+            });
+        }
+    }
+
     let ships_data_deliverable = non_meta_files.iter().any(|f| {
         let lower = f.relative_path.to_ascii_lowercase();
         let fname = lower.rsplit('/').next().unwrap_or(lower.as_str());

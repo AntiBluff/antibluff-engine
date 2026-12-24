@@ -108,16 +108,18 @@ impl LlmConfig {
         let is_local = is_loopback(&base_url);
         let enabled = api_key.is_some() || is_local;
 
+        let explicit_effort =
+            non_empty_env("LLM_REASONING_EFFORT").filter(|v| !v.eq_ignore_ascii_case("default"));
+        let explicit_max_tokens = non_empty_env("LLM_MAX_TOKENS")
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&n| n > 0);
         let (reasoning_effort, max_tokens) = if sarvam {
-            let effort =
-                non_empty_env("LLM_REASONING_EFFORT").unwrap_or_else(|| "none".to_string());
-            let max_tokens = non_empty_env("LLM_MAX_TOKENS")
-                .and_then(|v| v.parse::<u32>().ok())
-                .filter(|&n| n > 0)
-                .unwrap_or(8192);
-            (Some(effort), Some(max_tokens))
+            (
+                Some(explicit_effort.unwrap_or_else(|| "none".to_string())),
+                Some(explicit_max_tokens.unwrap_or(8192)),
+            )
         } else {
-            (None, None)
+            (explicit_effort, explicit_max_tokens)
         };
 
         Self {
@@ -185,16 +187,18 @@ impl LlmConfig {
         let is_local = is_loopback(&base_url);
         let enabled = api_key.is_some() || is_local;
 
+        let explicit_effort = reasoning_effort
+            .map(str::trim)
+            .filter(|effort| !effort.is_empty() && !effort.eq_ignore_ascii_case("default"))
+            .map(str::to_string);
+        let explicit_max_tokens = max_tokens.filter(|&tokens| tokens > 0);
         let (reasoning_effort, max_tokens) = if sarvam {
-            let effort = reasoning_effort
-                .map(str::trim)
-                .filter(|effort| !effort.is_empty())
-                .unwrap_or("none")
-                .to_string();
-            let max_tokens = max_tokens.filter(|&tokens| tokens > 0).unwrap_or(8192);
-            (Some(effort), Some(max_tokens))
+            (
+                Some(explicit_effort.unwrap_or_else(|| "none".to_string())),
+                Some(explicit_max_tokens.unwrap_or(8192)),
+            )
         } else {
-            (None, None)
+            (explicit_effort, explicit_max_tokens)
         };
 
         Self {

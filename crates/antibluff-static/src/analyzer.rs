@@ -36,9 +36,40 @@ impl StaticAnalyzer {
             .filter(|(_, file)| flags.should_scan_file(file))
             .collect();
         // Largest files first so the slow tail starts early. Results are merged back in archive
-        // order so finding order matches a sequential scan.
+        // order so finding order matches a sequential scan. Deduplicate byte-identical large files
+        // (> 16 KB, above `module_summary_eligible`) sharing the same role so archives shipping
+        // 20 identical obfuscated bundles are analyzed once instead of 20x.
         jobs.sort_by(|a, b| b.1.size_bytes.cmp(&a.1.size_bytes).then(a.0.cmp(&b.0)));
-        let mut computed: Vec<(usize, PerFileStatic)> = jobs
+        let mut unique_jobs: Vec<(usize, &ArtifactFile)> = Vec::with_capacity(jobs.len());
+        type DupKey = (String, u8, u8, bool, bool);
+        type DupGroup<'a> = (usize, Vec<(usize, &'a ArtifactFile)>);
+        let mut dup_groups: std::collections::HashMap<DupKey, DupGroup<'_>> =
+            std::collections::HashMap::new();
+        for (idx, file) in jobs {
+            if file.size_bytes > 16_384
+                && crate::file_cache::is_content_sha(&file.sha256)
+                && !file.relative_path.ends_with("package.json")
+            {
+                let hook = lifecycle_hook_scripts.contains(&file.relative_path);
+                let html_deliv = html_delivery.contains(&file.relative_path);
+                let role = antibluff_core::classify_file_role(&file.relative_path, file.kind, true);
+                let key = (
+                    file.sha256.clone(),
+                    file.kind as u8,
+                    role as u8,
+                    hook,
+                    html_deliv,
+                );
+                if let Some((_, dups)) = dup_groups.get_mut(&key) {
+                    dups.push((idx, file));
+                    continue;
+                }
+                dup_groups.insert(key, (idx, Vec::new()));
+            }
+            unique_jobs.push((idx, file));
+        }
+
+        let mut computed: Vec<(usize, PerFileStatic)> = unique_jobs
             .par_iter()
             .map(|(idx, file)| {
                 (
@@ -47,6 +78,54 @@ impl StaticAnalyzer {
                 )
             })
             .collect();
+
+        if !dup_groups.is_empty() {
+            let rep_results: std::collections::HashMap<usize, (&str, Vec<Finding>)> = computed
+                .iter()
+                .map(|(idx, per)| {
+                    (
+                        *idx,
+                        (
+                            artifact.files[*idx].relative_path.as_str(),
+                            per.output.findings.clone(),
+                        ),
+                    )
+                })
+                .collect();
+            let mut extra: Vec<(usize, PerFileStatic)> = Vec::new();
+            for (rep_idx, dups) in dup_groups.into_values() {
+                if dups.is_empty() {
+                    continue;
+                }
+                if let Some((rep_path, rep_findings)) = rep_results.get(&rep_idx) {
+                    for (dup_idx, dup_file) in dups {
+                        let mut cloned_findings = rep_findings.clone();
+                        for f in &mut cloned_findings {
+                            if let Some(fp) = &mut f.file_path {
+                                if fp == rep_path {
+                                    *fp = dup_file.relative_path.clone();
+                                } else if let Some(rest) = fp.strip_prefix(rep_path) {
+                                    *fp = format!("{}{}", dup_file.relative_path, rest);
+                                }
+                            }
+                        }
+                        extra.push((
+                            dup_idx,
+                            PerFileStatic {
+                                output: StaticScanOutput {
+                                    findings: cloned_findings,
+                                    suspicious_slices: Vec::new(),
+                                    ..StaticScanOutput::default()
+                                },
+                                module_summary: None,
+                                from_cache: true,
+                            },
+                        ));
+                    }
+                }
+            }
+            computed.extend(extra);
+        }
         computed.sort_by_key(|(idx, _)| *idx);
 
         let mut combined = StaticScanOutput::default();

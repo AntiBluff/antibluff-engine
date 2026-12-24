@@ -109,6 +109,13 @@ pub fn analyze_source_ast_with_role(
         is_test_or_example,
         &mut out,
     );
+    pre_ast_crypto_wiper::detect_crypto_wiper_and_delayed_c2(
+        relative_path,
+        kind,
+        source_code,
+        is_test_or_example,
+        &mut out,
+    );
     pre_ast_detached::detect_detached_launchers(
         relative_path,
         &lower_path,
@@ -204,6 +211,7 @@ mod cross_file;
 mod dynamic_fn_rule;
 mod endpoints;
 mod flow;
+mod pre_ast_crypto_wiper;
 mod pre_ast_detached;
 mod pre_ast_general;
 mod pre_ast_harvest;

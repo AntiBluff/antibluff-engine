@@ -17,7 +17,12 @@ pub(super) struct HookClassification {
 
 fn has_cmd_token(cmd: &str, tok: &str) -> bool {
     cmd.split(|c: char| c.is_whitespace() || matches!(c, '|' | '&' | ';' | '(' | ')' | '"' | '\''))
-        .any(|part| part == tok)
+        .any(|part| {
+            part == tok || {
+                let base = part.rsplit(['/', '\\']).next().unwrap_or(part);
+                base.strip_suffix(".exe").unwrap_or(base) == tok
+            }
+        })
 }
 
 fn resolve_sub_commands(cmd: &str, scripts: &Map<String, Value>) -> Vec<String> {
@@ -119,7 +124,8 @@ pub(super) fn classify_lifecycle_hook(
             || runs_package_main_entrypoint(&lower, doc)
             || combined_cmd_lower.contains("test/")
             || combined_cmd_lower.contains("test.js")
-            || combined_cmd_lower.contains("test_"));
+            || combined_cmd_lower.contains("test_")
+            || combined_cmd_lower.contains("test-"));
 
     let hook_is_publish_time = matches!(hook, "prepare" | "prepublish");
     let publish_time_local_build = hook_is_publish_time

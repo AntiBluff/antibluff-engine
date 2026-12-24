@@ -1,6 +1,7 @@
-//! Round execution for [`JevAuditor`]: fan-out requests, single retry pass, and verdict assembly.
+//! Round execution for [`JevAuditor`]: fan-out requests, single retry pass, token-limit sub-splitting, and verdict assembly.
 
 use super::decide::{Answers, Decision};
+use super::questions::ResolvedQuestion;
 use super::{
     client, decide, questions, AuditUnit, JevAuditor, Outcome, PackageState, RoundResult,
     UnitVerdict,
@@ -11,6 +12,120 @@ use std::time::Duration;
 /// Findings reported for one round. A package can have many flagged files; the strongest are
 /// enough to explain the verdict.
 const MAX_FINDINGS_PER_ROUND: usize = 12;
+const MAX_TOKEN_SPLIT_DEPTH: usize = 3;
+const MIN_TOKEN_SPLIT_CHARS: usize = 300;
+const SUBPART_OVERLAP_CHARS: usize = 64;
+
+pub(crate) fn is_token_limit_http_400(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.starts_with("http 400")
+        && (lower.contains("tokens; expected")
+            || lower.contains("context length")
+            || lower.contains("maximum context")
+            || lower.contains("prompt is too long")
+            || (lower.contains("token") && lower.contains("expected 1")))
+}
+
+pub(crate) fn split_code_midpoint(code: &str) -> Option<(String, String)> {
+    let chars: Vec<char> = code.chars().collect();
+    if chars.len() <= MIN_TOKEN_SPLIT_CHARS {
+        return None;
+    }
+    let lo = chars.len() / 3;
+    let hi = (chars.len() * 2) / 3;
+    let cut = (lo..hi)
+        .rev()
+        .find(|&i| chars[i] == '\n')
+        .map(|i| i + 1)
+        .unwrap_or(chars.len() / 2);
+    let overlap = SUBPART_OVERLAP_CHARS.min(cut / 4);
+    let right_start = cut.saturating_sub(overlap).max(1);
+    if cut == 0 || right_start >= chars.len() {
+        return None;
+    }
+    let left: String = chars[..cut].iter().collect();
+    let right: String = chars[right_start..].iter().collect();
+    Some((left, right))
+}
+
+struct SubPartOutcome {
+    pieces: Vec<(String, Result<client::Answered, String>)>,
+    extra_requests: u64,
+}
+
+#[derive(Clone, Copy)]
+struct SplitAskCtx<'a> {
+    client: &'a client::JevClient,
+    model: &'a str,
+    package: &'a PackageState,
+    unit: &'a AuditUnit,
+    resolved_questions: &'a [ResolvedQuestion],
+    deadline: tokio::time::Instant,
+}
+
+fn ask_with_token_split<'a>(
+    ctx: SplitAskCtx<'a>,
+    code: String,
+    part_note: Option<String>,
+    depth: usize,
+) -> futures::future::BoxFuture<'a, SubPartOutcome> {
+    Box::pin(async move {
+        let request = questions::build_request_for_code(
+            ctx.model,
+            ctx.package,
+            ctx.unit,
+            &code,
+            part_note.clone(),
+            ctx.resolved_questions,
+        );
+        let body = match serde_json::to_vec(&request) {
+            Ok(b) => b,
+            Err(e) => {
+                return SubPartOutcome {
+                    pieces: vec![(code, Err(format!("client: {e}")))],
+                    extra_requests: 0,
+                };
+            }
+        };
+        let result = match tokio::time::timeout_at(
+            ctx.deadline,
+            ctx.client.ask(body, ctx.resolved_questions),
+        )
+        .await
+        {
+            Ok(res) => res,
+            Err(_) => Err("round timed out".to_string()),
+        };
+
+        if let Err(ref err) = result {
+            if depth < MAX_TOKEN_SPLIT_DEPTH && is_token_limit_http_400(err) {
+                if let Some((left, right)) = split_code_midpoint(&code) {
+                    let base_note = part_note
+                        .unwrap_or_else(|| "part 1 of 1; split to fit context window".to_string());
+                    let left_note = Some(format!("{base_note} (sub-part 1 of 2)"));
+                    let right_note = Some(format!("{base_note} (sub-part 2 of 2)"));
+                    let (lhs, rhs) = futures::future::join(
+                        ask_with_token_split(ctx, left, left_note, depth + 1),
+                        ask_with_token_split(ctx, right, right_note, depth + 1),
+                    )
+                    .await;
+                    let mut pieces = lhs.pieces;
+                    pieces.extend(rhs.pieces);
+                    return SubPartOutcome {
+                        pieces,
+                        // 2 child requests sent after 1 oversized parent probe
+                        extra_requests: 2 + lhs.extra_requests + rhs.extra_requests,
+                    };
+                }
+            }
+        }
+
+        SubPartOutcome {
+            pieces: vec![(code, result)],
+            extra_requests: 0,
+        }
+    })
+}
 
 impl JevAuditor {
     /// Ask Jev about every part of every unit and judge the answers.
@@ -20,11 +135,13 @@ impl JevAuditor {
             return round;
         }
         let model = self.client.config.model.as_str();
+        let part_limit = self.client.config.part_chars;
+        let max_parts = self.client.config.max_parts;
         let plans: Vec<(Vec<String>, Vec<usize>)> = units
             .iter()
             .map(|unit| {
-                let parts = questions::code_parts(&unit.code);
-                let send = questions::parts_to_send(parts.len());
+                let parts = questions::code_parts_with_limit(&unit.code, part_limit);
+                let send = questions::parts_to_send_with_limit(parts.len(), max_parts);
                 (parts, send)
             })
             .collect();
@@ -45,7 +162,7 @@ impl JevAuditor {
                     .to_string(),
             );
             for unit in units {
-                let parts = questions::code_parts(&unit.code);
+                let parts = questions::code_parts_with_limit(&unit.code, part_limit);
                 round.requests += 1;
                 round.failed_requests += 1;
                 round.verdicts.push(UnitVerdict {
@@ -66,19 +183,23 @@ impl JevAuditor {
             let plans_ref = &plans;
             let questions_ref = &resolved_questions;
             futures::future::join_all(jobs.iter().map(|&(unit, part)| async move {
-                let request = questions::build_request(
+                let parts_slice = &plans_ref[unit].0;
+                let note = (parts_slice.len() > 1).then(|| {
+                    format!(
+                        "part {} of {}; the other parts are judged separately",
+                        part + 1,
+                        parts_slice.len()
+                    )
+                });
+                let ctx = SplitAskCtx {
+                    client,
                     model,
                     package,
-                    &units[unit],
-                    &plans_ref[unit].0,
-                    part,
-                    questions_ref,
-                );
-                let body = serde_json::to_vec(&request).map_err(|e| format!("client: {e}"))?;
-                match tokio::time::timeout_at(deadline, client.ask(body, questions_ref)).await {
-                    Ok(result) => result,
-                    Err(_) => Err("round timed out".to_string()),
-                }
+                    unit: &units[unit],
+                    resolved_questions: questions_ref,
+                    deadline,
+                };
+                ask_with_token_split(ctx, parts_slice[part].clone(), note, 0).await
             }))
         };
 
@@ -88,7 +209,7 @@ impl JevAuditor {
         let retry_indices: Vec<usize> = answered
             .iter()
             .enumerate()
-            .filter(|(_, result)| result.is_err())
+            .filter(|(_, outcome)| outcome.pieces.iter().any(|(_, r)| r.is_err()))
             .map(|(idx, _)| idx)
             .collect();
         if !retry_indices.is_empty() {
@@ -98,31 +219,37 @@ impl JevAuditor {
             let retry_deadline = tokio::time::Instant::now()
                 + Duration::from_secs(self.client.config.round_timeout_secs);
             let retried = ask_jobs(&retry_jobs, retry_deadline).await;
-            for (retry_idx, result) in retried.into_iter().enumerate() {
-                if let Ok(answer) = result {
-                    answered[retry_indices[retry_idx]] = Ok(answer);
+            for (retry_idx, outcome) in retried.into_iter().enumerate() {
+                round.requests += outcome.extra_requests;
+                if outcome.pieces.iter().all(|(_, r)| r.is_ok()) {
+                    answered[retry_indices[retry_idx]] = SubPartOutcome {
+                        pieces: outcome.pieces,
+                        extra_requests: answered[retry_indices[retry_idx]].extra_requests,
+                    };
                 }
             }
         }
 
-        let mut per_unit: Vec<Vec<(usize, Result<client::Answered, String>)>> =
+        let mut per_unit: Vec<Vec<(String, Result<client::Answered, String>)>> =
             units.iter().map(|_| Vec::new()).collect();
-        for ((unit, part), result) in jobs.into_iter().zip(answered) {
-            round.requests += 1;
-            match &result {
-                Ok(answer) => {
-                    round.cache_hits += answer.from_cache as u64;
-                    if !answer.from_cache {
-                        round.input_tokens += answer.input_tokens;
-                        round.output_tokens += answer.output_tokens;
+        for ((unit, _part), outcome) in jobs.into_iter().zip(answered) {
+            round.requests += 1 + outcome.extra_requests;
+            for (piece_code, result) in outcome.pieces {
+                match &result {
+                    Ok(answer) => {
+                        round.cache_hits += answer.from_cache as u64;
+                        if !answer.from_cache {
+                            round.input_tokens += answer.input_tokens;
+                            round.output_tokens += answer.output_tokens;
+                        }
+                    }
+                    Err(error) => {
+                        round.failed_requests += 1;
+                        round.first_error.get_or_insert_with(|| error.clone());
                     }
                 }
-                Err(error) => {
-                    round.failed_requests += 1;
-                    round.first_error.get_or_insert_with(|| error.clone());
-                }
+                per_unit[unit].push((piece_code, result));
             }
-            per_unit[unit].push((part, result));
         }
 
         let mut flagged: Vec<(f64, Finding)> = Vec::new();
@@ -130,10 +257,10 @@ impl JevAuditor {
             let truncated = unit.code_truncated || send.len() < parts.len();
             let mut outcomes = Vec::with_capacity(results.len());
             let mut failed = 0;
-            let mut most_suspect: Option<(f64, usize)> = None;
+            let mut most_suspect: Option<(f64, String)> = None;
             let mut max_behaviour: Option<f64> = None;
-            let mut strongest: Option<(f64, usize, Decision, Answers)> = None;
-            for (part, result) in results {
+            let mut strongest: Option<(f64, String, Decision, Answers)> = None;
+            for (piece_code, result) in results {
                 let Ok(answer) = result else {
                     failed += 1;
                     outcomes.push(Outcome::Uncertain);
@@ -146,21 +273,21 @@ impl JevAuditor {
                 if max_behaviour.is_none_or(|best| decision.top_p > best) {
                     max_behaviour = Some(decision.top_p);
                 }
-                if most_suspect.is_none_or(|(best, _)| broad > best) {
-                    most_suspect = Some((broad, part));
+                if most_suspect.as_ref().is_none_or(|(best, _)| broad > *best) {
+                    most_suspect = Some((broad, piece_code.clone()));
                 }
                 if decision.outcome == Outcome::Malicious {
                     let strength = decision.strength();
                     if strongest.as_ref().is_none_or(|(best, ..)| strength > *best) {
-                        strongest = Some((strength, part, decision, answer.answers));
+                        strongest = Some((strength, piece_code, decision, answer.answers));
                     }
                 }
             }
             let outcome = Outcome::combine(outcomes);
-            if let Some((strength, part, decision, answers)) = &strongest {
+            if let Some((strength, piece_code, decision, answers)) = &strongest {
                 flagged.push((
                     *strength,
-                    decide::build_finding(unit, decision, answers, &parts[*part]),
+                    decide::build_finding(unit, decision, answers, piece_code),
                 ));
             }
             round.verdicts.push(UnitVerdict {
@@ -168,11 +295,12 @@ impl JevAuditor {
                 parts: parts.len(),
                 parts_sent: send.len(),
                 failed_requests: failed,
-                max_broad: most_suspect.map(|(broad, _)| broad),
+                max_broad: most_suspect.as_ref().map(|(broad, _)| *broad),
                 max_behaviour,
                 suspect_code: (outcome != Outcome::Benign).then(|| {
-                    let part = most_suspect.map(|(_, part)| part).unwrap_or(send[0]);
-                    parts[part].clone()
+                    most_suspect
+                        .map(|(_, code)| code)
+                        .unwrap_or_else(|| parts[send[0]].clone())
                 }),
             });
         }

@@ -96,6 +96,7 @@ impl LlmAuditor {
     ) -> Result<(String, TokenSpend)> {
         let mut include_temperature = true;
         let mut reasoning_effort = self.config.reasoning_effort.clone();
+        let mut retried_reasoning_param = false;
         let mut retried_null_content = false;
         let mut last_err = String::new();
         let mut spent = TokenSpend::default();
@@ -195,9 +196,14 @@ impl LlmAuditor {
             }
             if status.as_u16() == 400
                 && resp_text.contains("reasoning_effort")
-                && reasoning_effort.as_deref() != Some("none")
+                && !retried_reasoning_param
             {
-                reasoning_effort = Some("none".to_string());
+                retried_reasoning_param = true;
+                if reasoning_effort.is_none() {
+                    reasoning_effort = Some("none".to_string());
+                } else {
+                    reasoning_effort = None;
+                }
                 continue;
             }
 

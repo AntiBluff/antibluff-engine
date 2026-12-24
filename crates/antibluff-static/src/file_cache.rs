@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 /// Bump when per-file static logic changes in a way the embedded YARA text does not capture.
-pub const STATIC_LOGIC_EPOCH: &str = "20";
+pub const STATIC_LOGIC_EPOCH: &str = "21";
 
 #[derive(Serialize, Deserialize)]
 pub struct StoredFileStatic {

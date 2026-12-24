@@ -129,15 +129,13 @@ pub struct JevRequest<'a> {
     pub questions: QuestionSet<'a>,
 }
 
-/// The request for part `part` of `unit`, whose code was split into `parts`, asking
-/// the `questions` (the calibrated set, or the caller's overrides — see
-/// [`super::resolve_questions`]).
-pub fn build_request<'a>(
+/// The request for an arbitrary `code` chunk of `unit`, with an optional multi-part note.
+pub fn build_request_for_code<'a>(
     model: &'a str,
     package: &'a PackageState,
     unit: &'a AuditUnit,
-    parts: &'a [String],
-    part: usize,
+    code: &'a str,
+    code_is_one_part_of_the_file: Option<String>,
     questions: &'a [ResolvedQuestion],
 ) -> JevRequest<'a> {
     JevRequest {
@@ -150,35 +148,55 @@ pub fn build_request<'a>(
             why_static_analysis_flagged_it: &unit.trigger_reason,
             data_sources_seen: &unit.sources,
             sensitive_calls_seen: &unit.sinks,
-            code_is_one_part_of_the_file: (parts.len() > 1).then(|| {
-                format!(
-                    "part {} of {}; the other parts are judged separately",
-                    part + 1,
-                    parts.len()
-                )
-            }),
-            code: &parts[part],
+            code_is_one_part_of_the_file,
+            code,
         },
         questions: QuestionSet { questions },
     }
 }
 
+/// The request for part `part` of `unit`, whose code was split into `parts`, asking
+/// the `questions` (the calibrated set, or the caller's overrides; see
+/// [`super::resolve_questions`]).
+pub fn build_request<'a>(
+    model: &'a str,
+    package: &'a PackageState,
+    unit: &'a AuditUnit,
+    parts: &'a [String],
+    part: usize,
+    questions: &'a [ResolvedQuestion],
+) -> JevRequest<'a> {
+    let note = (parts.len() > 1).then(|| {
+        format!(
+            "part {} of {}; the other parts are judged separately",
+            part + 1,
+            parts.len()
+        )
+    });
+    build_request_for_code(model, package, unit, &parts[part], note, questions)
+}
+
 /// Split long code into parts of at most `PART_CHARS` characters, cutting at a line end where
 /// one exists in the second half of the window (minified one-line files are cut mid-line).
 pub fn code_parts(code: &str) -> Vec<String> {
+    code_parts_with_limit(code, PART_CHARS)
+}
+
+/// Split long code into parts of at most `max_chars` characters (clamped to `>= 400`),
+/// cutting at a line end where one exists in the second half of the window.
+pub fn code_parts_with_limit(code: &str, max_chars: usize) -> Vec<String> {
+    let limit = max_chars.max(400);
+    let overlap = PART_OVERLAP.min(limit / 4);
     let chars: Vec<char> = code.chars().collect();
-    if chars.len() <= PART_CHARS {
+    if chars.len() <= limit {
         return vec![code.to_string()];
     }
     let mut parts = Vec::new();
     let mut pos = 0;
     while pos < chars.len() {
-        let mut end = (pos + PART_CHARS).min(chars.len());
+        let mut end = (pos + limit).min(chars.len());
         if end < chars.len() {
-            if let Some(newline) = (pos + PART_CHARS / 2..end)
-                .rev()
-                .find(|&i| chars[i] == '\n')
-            {
+            if let Some(newline) = (pos + limit / 2..end).rev().find(|&i| chars[i] == '\n') {
                 end = newline + 1;
             }
         }
@@ -186,7 +204,7 @@ pub fn code_parts(code: &str) -> Vec<String> {
         if end >= chars.len() {
             break;
         }
-        pos = (end - PART_OVERLAP).max(pos + 1);
+        pos = (end - overlap).max(pos + 1);
     }
     parts
 }
@@ -194,9 +212,16 @@ pub fn code_parts(code: &str) -> Vec<String> {
 /// Indexes of the parts that are sent: all of them, or the first and last halves of
 /// `MAX_PARTS` when there are more.
 pub fn parts_to_send(total: usize) -> Vec<usize> {
-    if total <= MAX_PARTS {
+    parts_to_send_with_limit(total, MAX_PARTS)
+}
+
+/// Indexes of the parts that are sent under a configurable `max_parts` cap (clamped to `>= 2`).
+pub fn parts_to_send_with_limit(total: usize, max_parts: usize) -> Vec<usize> {
+    let cap = max_parts.max(2);
+    if total <= cap {
         return (0..total).collect();
     }
-    let half = MAX_PARTS / 2;
-    (0..half).chain(total - half..total).collect()
+    let half = cap / 2;
+    let tail = cap - half;
+    (0..half).chain(total - tail..total).collect()
 }
