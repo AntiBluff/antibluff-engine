@@ -37,12 +37,22 @@ pub(super) fn parse_prefixed_target(trimmed: &str) -> Option<TargetSpec> {
         .strip_prefix("brew:")
         .or_else(|| trimmed.strip_prefix("homebrew:"))
     {
-        return Some(prefixed_name_version(
-            trimmed,
-            rest,
-            Ecosystem::Homebrew,
-            false,
-        ));
+        if let Some(path) = local_path_after_prefix(rest) {
+            return Some(TargetSpec::local_with_ecosystem(
+                trimmed,
+                Ecosystem::Homebrew,
+                path,
+            ));
+        }
+        let (name, version) = parse_brew_name_version(rest);
+        return Some(TargetSpec {
+            raw_input: trimmed.to_string(),
+            ecosystem: Ecosystem::Homebrew,
+            name,
+            version,
+            source_url: http_source_url(rest),
+            local_path: None,
+        });
     }
 
     if let Some(rest) = trimmed
@@ -256,4 +266,22 @@ fn parse_pypi_name_version(input: &str) -> (String, Option<String>) {
         return (name.trim().to_string(), Some(ver.trim().to_string()));
     }
     parse_name_version(input)
+}
+
+/// Homebrew formula names may include `@<series>` (e.g., `openssl@3`, `python@3.12`, `node@20`),
+/// so `@` is part of the formula name rather than a version pin delimiter. Explicit version pins
+/// use `==` (e.g., `brew:openssl@3==3.4.0`).
+fn parse_brew_name_version(input: &str) -> (String, Option<String>) {
+    let trimmed = input.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return (trimmed.to_string(), None);
+    }
+    if let Some((name, ver)) = trimmed.split_once("==") {
+        let name = name.trim();
+        let ver = ver.trim();
+        if !name.is_empty() && !ver.is_empty() {
+            return (name.to_string(), Some(ver.to_string()));
+        }
+    }
+    (trimmed.to_string(), None)
 }

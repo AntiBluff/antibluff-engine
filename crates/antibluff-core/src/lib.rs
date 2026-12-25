@@ -29,6 +29,29 @@ mod tests {
         let brew = TargetSpec::parse("brew:jq").unwrap();
         assert_eq!(brew.ecosystem, Ecosystem::Homebrew);
         assert_eq!(brew.name, "jq");
+        assert_eq!(brew.version, None);
+
+        for versioned in [
+            "brew:openssl@3",
+            "brew:python@3.12",
+            "brew:node@20",
+            "homebrew:postgresql@16",
+            "brew:homebrew/core/openssl@3",
+        ] {
+            let spec = TargetSpec::parse(versioned).unwrap();
+            assert_eq!(spec.ecosystem, Ecosystem::Homebrew);
+            let expected_name = versioned
+                .strip_prefix("brew:")
+                .or_else(|| versioned.strip_prefix("homebrew:"))
+                .unwrap();
+            assert_eq!(spec.name, expected_name);
+            assert_eq!(spec.version, None);
+        }
+
+        let brew_pinned = TargetSpec::parse("brew:openssl@3==3.4.0").unwrap();
+        assert_eq!(brew_pinned.ecosystem, Ecosystem::Homebrew);
+        assert_eq!(brew_pinned.name, "openssl@3");
+        assert_eq!(brew_pinned.version.as_deref(), Some("3.4.0"));
 
         let ext = TargetSpec::parse(
             "https://chromewebstore.google.com/detail/ublock-origin/cjpalhdlnbpafiamejdnhcphjbkeiagm",

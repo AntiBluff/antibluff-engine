@@ -87,3 +87,53 @@ fn exec_net_grades_require_shell_evidence_for_critical() {
     assert_eq!(findings[2].severity, Severity::High);
     assert_eq!(findings[3].severity, Severity::High);
 }
+
+#[test]
+fn parse_wrapper_java_home_extracts_homebrew_openjdk25() {
+    let wrapper = r#"#!/bin/bash
+JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home}" exec "/opt/homebrew/Cellar/ghidra/12.2/libexec/ghidraRun" "$@"
+"#;
+    assert_eq!(
+        discovery::parse_wrapper_java_home(wrapper).as_deref(),
+        Some(std::path::Path::new(
+            "/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
+        ))
+    );
+    assert_eq!(
+        discovery::parse_wrapper_java_home("JAVA_HOME=\"/usr/lib/jvm/java-25\"").as_deref(),
+        Some(std::path::Path::new("/usr/lib/jvm/java-25"))
+    );
+    assert_eq!(discovery::parse_wrapper_java_home("exec ghidraRun"), None);
+}
+
+#[test]
+fn parse_openjdk_major_version_orders_newest_first() {
+    assert_eq!(
+        discovery::parse_openjdk_major_version("openjdk@25"),
+        Some(25)
+    );
+    assert_eq!(
+        discovery::parse_openjdk_major_version("openjdk@21"),
+        Some(21)
+    );
+    assert_eq!(
+        discovery::parse_openjdk_major_version("openjdk@17.0.1"),
+        Some(17)
+    );
+    assert_eq!(discovery::parse_openjdk_major_version("openjdk"), None);
+    assert_eq!(discovery::parse_openjdk_major_version("python@3.12"), None);
+}
+
+#[test]
+fn ghidra_workspace_dir_has_no_leading_dot_component() {
+    let ws = runner::create_ghidra_workspace().unwrap();
+    let leaf = ws
+        .path()
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("workspace leaf name");
+    assert!(
+        !leaf.starts_with('.'),
+        "Ghidra 12.2 ProjectLocator rejects dot-prefixed path components, got '{leaf}'"
+    );
+}

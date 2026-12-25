@@ -32,7 +32,8 @@ impl TargetSpec {
     /// Supported formats:
     /// - `npm:<pkg>[@<version>]` or `https://registry.npmjs.org/...`
     /// - `pypi:<pkg>[==<version>|@<version>]` or `https://pypi.org/project/<pkg>/...`
-    /// - `brew:<formula-or-cask>[@<version>]` or `https://formulae.brew.sh/...`
+    /// - `brew:<formula-or-cask>[==<version>]` (preserves `@` in versioned formulae such as
+    ///   `brew:openssl@3`, `brew:python@3.12`, `brew:node@20`) or `https://formulae.brew.sh/...`
     /// - `ext:<url-or-id>` or Chrome Web Store / Firefox AMO / Edge Add-ons URLs or `.crx`/`.xpi`
     /// - `obsidian:<plugin-id>[@<version>]` or `https://obsidian.md/plugins?id=<plugin-id>`
     /// - `omz:<plugin>` / `omz:theme/<name>` / `omz:<owner>/<repo>[@<ref>]` or an `ohmyzsh/ohmyzsh` tree URL
