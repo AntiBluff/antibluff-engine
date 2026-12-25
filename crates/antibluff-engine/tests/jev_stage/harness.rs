@@ -109,6 +109,8 @@ pub fn pipeline_with_protocol(
             part_chars: antibluff_llm::jev::questions::PART_CHARS,
             max_parts: antibluff_llm::jev::questions::MAX_PARTS,
             sweep_budget_chars: 600_000,
+            sweep_max_files: 24,
+            hybrid_agent_broad_floor: 0.15,
             timeout_secs: 20,
             round_timeout_secs: 60,
             corroborate_static_above: 0.3,
@@ -139,6 +141,74 @@ pub fn pipeline_with_protocol(
     )
     .unwrap()
     .with_jev_config(jev)
+}
+
+pub fn hybrid_pipeline(
+    cache_dir: &Path,
+    jev_url: &str,
+    generative_url: &str,
+    agent_url: &str,
+    broad_floor: f64,
+) -> ScanPipeline {
+    let agent = antibluff_llm::AgentConfig::from_settings(
+        false,
+        agent_url,
+        Some("test"),
+        "agent-test",
+        0.0,
+        20,
+        60,
+        4,
+        8,
+    );
+    let mut jev = JevConfig::from_settings(
+        true,
+        jev_url,
+        Some("test".into()),
+        "jev-test",
+        0.0,
+        2,
+        6,
+        600_000,
+        20,
+        60,
+        0.3,
+        0.15,
+        0.4,
+        true,
+    )
+    .with_hybrid_agent_broad_floor(broad_floor);
+    jev.sweep_max_files = 24;
+    let llm = LlmConfig {
+        enabled: true,
+        disabled_by_caller: false,
+        base_url: generative_url.to_string(),
+        api_key: Some("test".into()),
+        model: "generative-test".into(),
+        temperature: 0.0,
+        max_slices: 6,
+        timeout_secs: 20,
+        reasoning_effort: None,
+        max_tokens: None,
+        prompts: Default::default(),
+    };
+    ScanPipeline::new(
+        FetchConfig {
+            cache_dir: cache_dir.to_path_buf(),
+            force_refresh: false,
+            timeout_secs: 30,
+            fetch_previous_version: false,
+        },
+        BinaryScanConfig {
+            enable_ghidra: false,
+            ..BinaryScanConfig::default()
+        },
+        llm,
+        None,
+    )
+    .unwrap()
+    .with_jev_config(jev)
+    .with_agent_config(agent)
 }
 
 pub async fn scan(pipeline: &ScanPipeline, package: &Path) -> ScanReport {

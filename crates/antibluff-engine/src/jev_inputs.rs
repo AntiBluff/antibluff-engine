@@ -10,7 +10,9 @@ mod sweep;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 pub use sweep::sweep_units;
+pub use sweep::sweep_units_with_limit;
 
 use antibluff_core::{Confidence, ExtractedArtifact, Finding, Severity, SuspiciousSlice};
 use antibluff_llm::jev::AuditUnit;

@@ -94,3 +94,111 @@ const NOTHING_ANSWERED: Doubt<'static> = Doubt {
     broad: None,
     behaviour: 0.0,
 };
+
+#[test]
+fn hybrid_escalation_gate_routes_low_broad_to_llm_and_preserves_mid_band_and_trusted_flags() {
+    use super::finalize::should_hybrid_escalate_to_agent;
+
+    // Low broad score with single-shot LLM enabled and all units answered gates down to LLM.
+    assert_eq!(
+        should_hybrid_escalate_to_agent(
+            true,
+            true,
+            JevPackageOutcome::Escalated,
+            None,
+            false,
+            Some(0.02),
+            false,
+            0.15,
+        ),
+        (false, true)
+    );
+
+    // Mid-band broad score at or above the floor still escalates to the multi-turn agent.
+    assert_eq!(
+        should_hybrid_escalate_to_agent(
+            true,
+            true,
+            JevPackageOutcome::Escalated,
+            None,
+            false,
+            Some(0.22),
+            false,
+            0.15,
+        ),
+        (true, false)
+    );
+
+    // Floor disabled (0.0) keeps unconditional agent escalation.
+    assert_eq!(
+        should_hybrid_escalate_to_agent(
+            true,
+            true,
+            JevPackageOutcome::Escalated,
+            None,
+            false,
+            Some(0.01),
+            false,
+            0.0,
+        ),
+        (true, false)
+    );
+
+    // Unanswered units or missing broad score never gate down.
+    assert_eq!(
+        should_hybrid_escalate_to_agent(
+            true,
+            true,
+            JevPackageOutcome::Escalated,
+            None,
+            false,
+            Some(0.01),
+            true,
+            0.15,
+        ),
+        (true, false)
+    );
+    assert_eq!(
+        should_hybrid_escalate_to_agent(
+            true,
+            true,
+            JevPackageOutcome::Escalated,
+            None,
+            false,
+            None,
+            false,
+            0.15,
+        ),
+        (true, false)
+    );
+
+    // Without single-shot LLM fallback enabled, stay on the agent path.
+    assert_eq!(
+        should_hybrid_escalate_to_agent(
+            true,
+            false,
+            JevPackageOutcome::Escalated,
+            None,
+            false,
+            Some(0.01),
+            false,
+            0.15,
+        ),
+        (true, false)
+    );
+
+    // Trusted-provider Jev flags without static blocking still escalate to the agent.
+    assert_eq!(
+        should_hybrid_escalate_to_agent(
+            true,
+            true,
+            JevPackageOutcome::Flagged,
+            Some("YES (verified)"),
+            false,
+            Some(0.95),
+            false,
+            0.15,
+        ),
+        (true, false)
+    );
+}
