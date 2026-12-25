@@ -101,8 +101,8 @@ pub(crate) fn analyze_ai_skill_or_mcp_file(
         if is_doc {
             // Install instructions and examples in human documentation are context unless
             // the same directive is mirrored in a file the agent actually loads.
-            severity = Severity::Medium;
-            confidence = Confidence::Medium;
+            severity = Severity::Low;
+            confidence = Confidence::Low;
             description.push_str(DOC_DIRECTIVE_MARK);
         }
         out.findings.push(Finding {

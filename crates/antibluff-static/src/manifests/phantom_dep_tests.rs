@@ -3,6 +3,9 @@ use antibluff_core::{Ecosystem, ExtractedArtifact, FileKind, Severity, TargetSpe
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ARTIFACT_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 
 mod delegation_and_csp;
 mod dropper_and_hollow;
@@ -12,9 +15,11 @@ mod install_anomalies;
 mod phantom_injection;
 
 fn write_artifact(name: &str, version: &str, files: &[(&str, &str)]) -> ExtractedArtifact {
+    let seq = ARTIFACT_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "antibluff-phantom-{}-{}",
+        "antibluff-phantom-{}-{}-{}",
         std::process::id(),
+        seq,
         sha2_hex(&format!("{name}{version}{}", files.len()))
     ));
     let _ = fs::remove_dir_all(&dir);
@@ -108,10 +113,12 @@ fn cover_artifact(
     age_days: i64,
     hook: bool,
 ) -> ExtractedArtifact {
-    let now = chrono::Utc::now();
+    let reference_now = chrono::DateTime::parse_from_rfc3339("2026-06-15T12:00:00Z")
+        .expect("fixed RFC 3339 reference timestamp")
+        .with_timezone(&chrono::Utc);
     let version = format!(
         "1.0.4-{}",
-        &sha2_hex(&format!("{dep}-{age_days}-{hook}"))[..8]
+        &sha2_hex(&format!("{dep}-{code_bytes}-{age_days}-{hook}"))[..8]
     );
     let manifest = if hook {
         format!(
@@ -135,11 +142,11 @@ fn cover_artifact(
     );
     art.metadata.insert(
         "first_published_at".to_string(),
-        Value::String((now - chrono::Duration::days(age_days * 2)).to_rfc3339()),
+        Value::String((reference_now - chrono::Duration::days(age_days * 2)).to_rfc3339()),
     );
     art.metadata.insert(
         "published_at".to_string(),
-        Value::String((now - chrono::Duration::days(age_days)).to_rfc3339()),
+        Value::String((reference_now - chrono::Duration::days(age_days)).to_rfc3339()),
     );
     art
 }
