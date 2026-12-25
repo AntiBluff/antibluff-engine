@@ -81,6 +81,25 @@ impl ScanPipeline {
             )
             .await?;
 
+        if cve_static.trusted_provider.is_some() {
+            let lowered =
+                antibluff_static::trusted_providers::deescalate_trusted_provider_binary_findings(
+                    &artifact,
+                    &mut all_findings,
+                );
+            if lowered > 0 {
+                timings.insert(
+                    "trusted_provider_binary_deescalated".to_string(),
+                    lowered as u64,
+                );
+                tracing::info!(
+                    "{} is a verified trusted provider with no hard compromise invariants: {} low/medium binary/Ghidra capability finding(s) lowered to Low confidence",
+                    target_label,
+                    lowered
+                );
+            }
+        }
+
         // Stage 3b: Registry provenance & release diffing
         if options.enable_static {
             self.run_provenance_stage(

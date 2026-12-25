@@ -155,3 +155,390 @@ fn test_pypi_browser_and_ide_extension_provenance() {
         .expect("should verify ms-python.python");
     assert_eq!(ide_m.ecosystem, "ide_extension");
 }
+
+fn mock_finding(
+    rule_id: &str,
+    title: &str,
+    severity: antibluff_core::Severity,
+    confidence: antibluff_core::Confidence,
+    engine: antibluff_core::DetectionEngine,
+) -> antibluff_core::Finding {
+    antibluff_core::Finding {
+        rule_id: rule_id.to_string(),
+        title: title.to_string(),
+        description: "synthetic test finding".to_string(),
+        severity,
+        confidence,
+        category: antibluff_core::ThreatCategory::SuspiciousBinaryCapability,
+        engine,
+        file_path: Some("bin/tool".to_string()),
+        file_kind: Some(antibluff_core::FileKind::NativeMachO),
+        start_line: None,
+        end_line: None,
+        evidence_snippet: None,
+        cve_ids: vec![],
+        cwe_ids: vec![],
+        remediation: None,
+    }
+}
+
+fn empty_artifact() -> antibluff_core::ExtractedArtifact {
+    antibluff_core::ExtractedArtifact {
+        target: antibluff_core::TargetSpec::parse("npm:@google/jules").unwrap(),
+        resolved_name: "@google/jules".to_string(),
+        resolved_version: "1.0.0".to_string(),
+        download_urls: vec![],
+        archive_sha256: String::new(),
+        extract_dir: std::env::temp_dir(),
+        files: vec![],
+        dependencies: vec![],
+        metadata: Default::default(),
+    }
+}
+
+#[test]
+fn layer1_bin_and_ghidra_gate_enforces_high_severity_floor() {
+    use antibluff_core::{Confidence, DetectionEngine, Severity};
+
+    let artifact = empty_artifact();
+
+    let non_blocking = [
+        mock_finding(
+            "BIN-CODESIGN-ADHOC-001",
+            "Ad-hoc Signed Mach-O Binary",
+            Severity::Low,
+            Confidence::High,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "BIN-PACKAGED-RUNTIME-001",
+            "Packaged Node.js SEA Runtime",
+            Severity::Low,
+            Confidence::High,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "BIN-CAP-EXEC-NET-001",
+            "Native Binary Combines Network and Exec Imports",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "BIN-PACKED-001",
+            "High-Entropy Standard Section",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "GHIDRA-SINK-001",
+            "Ghidra Single-Primitive Sink",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::GhidraDecompiler,
+        ),
+        mock_finding(
+            "BIN-STR-001",
+            "Already De-escalated Binary String",
+            Severity::High,
+            Confidence::Low,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "GHIDRA-SINK-001",
+            "Already De-escalated Ghidra Finding",
+            Severity::Critical,
+            Confidence::Low,
+            DetectionEngine::GhidraDecompiler,
+        ),
+    ];
+
+    for f in non_blocking {
+        let mut out = crate::StaticScanOutput::default();
+        out.findings.push(f.clone());
+        assert!(
+            !has_hard_compromise_invariant(&artifact, &out),
+            "expected {} ({:?}/{:?}) NOT to trip Layer 1",
+            f.rule_id,
+            f.severity,
+            f.confidence
+        );
+    }
+
+    let blocking = [
+        mock_finding(
+            "BIN-MASQUERADE-EXT-001",
+            "Native Binary Disguised as .py",
+            Severity::Critical,
+            Confidence::High,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "BIN-COMPRESSED-PAYLOAD-001",
+            "Embedded Compressed Payload",
+            Severity::High,
+            Confidence::High,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "BIN-RWX-001",
+            "RWX Memory Segment",
+            Severity::High,
+            Confidence::High,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "BIN-STR-001",
+            "Suspicious Embedded Strings",
+            Severity::High,
+            Confidence::High,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "BIN-PACKED-001",
+            "UPX Packed Section",
+            Severity::High,
+            Confidence::High,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "BIN-CAP-EXEC-NET-001",
+            "Exec + Net Imports with High-Risk Strings",
+            Severity::High,
+            Confidence::Medium,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "GHIDRA-SINK-001",
+            "Ghidra Shell Exec Function",
+            Severity::High,
+            Confidence::High,
+            DetectionEngine::GhidraDecompiler,
+        ),
+        mock_finding(
+            "GHIDRA-SINK-001",
+            "Ghidra C2 Backdoor Function",
+            Severity::Critical,
+            Confidence::High,
+            DetectionEngine::GhidraDecompiler,
+        ),
+    ];
+
+    for f in blocking {
+        let mut out = crate::StaticScanOutput::default();
+        out.findings.push(f.clone());
+        assert!(
+            has_hard_compromise_invariant(&artifact, &out),
+            "expected {} ({:?}/{:?}) to trip Layer 1",
+            f.rule_id,
+            f.severity,
+            f.confidence
+        );
+    }
+}
+
+#[test]
+fn low_and_medium_bin_findings_allow_layer2_hook_deescalation() {
+    use antibluff_core::{
+        ArtifactFile, Confidence, DetectionEngine, ExtractedArtifact, FileKind, Severity,
+    };
+
+    let dir = std::env::temp_dir().join(format!("ab-tp-bin-layer1-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let pkg = dir.join("package.json");
+    let manifest = serde_json::json!({
+        "name": "@google/jules",
+        "repository": { "type": "git", "url": "git+https://github.com/google-labs-code/jules-awesome-list.git" },
+        "homepage": "https://jules.google",
+        "scripts": { "postinstall": "node install.js" }
+    });
+    fs::write(&pkg, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    let install_js = dir.join("install.js");
+    fs::write(&install_js, "console.log('verified setup');\n").unwrap();
+
+    let artifact = ExtractedArtifact {
+        target: antibluff_core::TargetSpec::parse("npm:@google/jules").unwrap(),
+        resolved_name: "@google/jules".to_string(),
+        resolved_version: "1.0.0".to_string(),
+        download_urls: vec![],
+        archive_sha256: String::new(),
+        extract_dir: dir.clone(),
+        files: vec![
+            ArtifactFile {
+                relative_path: "package/package.json".to_string(),
+                absolute_path: pkg.clone(),
+                size_bytes: fs::metadata(&pkg).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::ManifestJson,
+            },
+            ArtifactFile {
+                relative_path: "package/install.js".to_string(),
+                absolute_path: install_js.clone(),
+                size_bytes: fs::metadata(&install_js).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::JavaScript,
+            },
+        ],
+        dependencies: vec![],
+        metadata: Default::default(),
+    };
+
+    let hook = mock_finding(
+        "MANIFEST-NPM-HOOK-001",
+        "Lifecycle install hook",
+        Severity::High,
+        Confidence::High,
+        DetectionEngine::ManifestAudit,
+    );
+
+    // Low/Medium binary findings must not block Layer-2 operational de-escalation.
+    let mut allowed_out = crate::StaticScanOutput::default();
+    allowed_out.findings.push(hook.clone());
+    allowed_out.findings.push(mock_finding(
+        "BIN-CODESIGN-ADHOC-001",
+        "Ad-hoc Signed Mach-O Binary",
+        Severity::Low,
+        Confidence::High,
+        DetectionEngine::GoblinBinary,
+    ));
+    allowed_out.findings.push(mock_finding(
+        "BIN-CAP-EXEC-NET-001",
+        "Exec + Net Imports",
+        Severity::Medium,
+        Confidence::Medium,
+        DetectionEngine::GoblinBinary,
+    ));
+    assert!(verify_trusted_provider_findings(&artifact, &mut allowed_out).is_some());
+    assert!(allowed_out
+        .findings
+        .iter()
+        .all(|f| f.confidence == Confidence::Low));
+
+    // A High binary finding must trip Layer 1 and preserve full confidence on all findings.
+    let mut blocked_out = crate::StaticScanOutput::default();
+    blocked_out.findings.push(hook);
+    blocked_out.findings.push(mock_finding(
+        "BIN-RWX-001",
+        "RWX Memory Segment",
+        Severity::High,
+        Confidence::High,
+        DetectionEngine::GoblinBinary,
+    ));
+    assert!(verify_trusted_provider_findings(&artifact, &mut blocked_out).is_some());
+    assert!(blocked_out
+        .findings
+        .iter()
+        .all(|f| f.confidence == Confidence::High));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn post_binary_deescalation_lowers_stacked_low_medium_binary_and_ghidra_capabilities() {
+    use antibluff_core::{Confidence, DetectionEngine, RiskVerdict, ScanReport, Severity};
+
+    let artifact = empty_artifact();
+    let mut findings = vec![
+        mock_finding(
+            "BIN-CODESIGN-ADHOC-001",
+            "Ad-hoc Signed Mach-O Binary",
+            Severity::Low,
+            Confidence::High,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "BIN-CAP-EXEC-NET-001",
+            "Native Binary Combines Network and Exec Imports",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "GHIDRA-SINK-001",
+            "Ghidra Decompiled Function 'dial' @ 0x1000 Invokes Sensitive Sink(s)",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::GhidraDecompiler,
+        ),
+        mock_finding(
+            "GHIDRA-SINK-001",
+            "Ghidra Decompiled Function 'spawn_helper' @ 0x2000 Invokes Sensitive Sink(s)",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::GhidraDecompiler,
+        ),
+    ];
+
+    // Stacked Low + Medium binary/Ghidra findings cross SUSPICIOUS before de-escalation.
+    let (_, before_verdict) = ScanReport::compute_score_and_verdict(&findings);
+    assert_eq!(before_verdict, RiskVerdict::Suspicious);
+
+    let lowered = deescalate_trusted_provider_binary_findings(&artifact, &mut findings);
+    assert_eq!(lowered, 4);
+    assert_eq!(findings.len(), 4);
+    assert!(findings.iter().all(|f| f.confidence == Confidence::Low));
+    assert_eq!(
+        deescalate_trusted_provider_binary_findings(&artifact, &mut findings),
+        0
+    );
+
+    let (after_score, after_verdict) = ScanReport::compute_score_and_verdict(&findings);
+    assert_eq!(after_score, 0);
+    assert_eq!(after_verdict, RiskVerdict::Clean);
+}
+
+#[test]
+fn post_binary_deescalation_blocks_when_any_hard_invariant_present() {
+    use antibluff_core::{Confidence, DetectionEngine, Severity};
+
+    let artifact = empty_artifact();
+
+    // Case 1: High Ghidra finding alongside Medium binary capability findings.
+    let mut with_high_ghidra = vec![
+        mock_finding(
+            "BIN-CAP-EXEC-NET-001",
+            "Exec + Net Imports",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::GoblinBinary,
+        ),
+        mock_finding(
+            "GHIDRA-SINK-001",
+            "Ghidra Shell Exec Function",
+            Severity::High,
+            Confidence::High,
+            DetectionEngine::GhidraDecompiler,
+        ),
+    ];
+    assert_eq!(
+        deescalate_trusted_provider_binary_findings(&artifact, &mut with_high_ghidra),
+        0
+    );
+    assert_eq!(with_high_ghidra[0].confidence, Confidence::Medium);
+    assert_eq!(with_high_ghidra[1].confidence, Confidence::High);
+
+    // Case 2: Non-binary Layer-1 invariant (DEOBF-*) alongside Medium Ghidra capability.
+    let mut with_deobf = vec![
+        mock_finding(
+            "DEOBF-ENTROPY-001",
+            "Obfuscated Payload",
+            Severity::High,
+            Confidence::High,
+            DetectionEngine::Deobfuscator,
+        ),
+        mock_finding(
+            "GHIDRA-SINK-001",
+            "Ghidra Single-Primitive Sink",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::GhidraDecompiler,
+        ),
+    ];
+    assert_eq!(
+        deescalate_trusted_provider_binary_findings(&artifact, &mut with_deobf),
+        0
+    );
+    assert_eq!(with_deobf[1].confidence, Confidence::Medium);
+}

@@ -42,7 +42,6 @@ Stage 4 accounts for ~86–92% of total scan time on full runs (up to ~96% on Je
 
 - **Jev mid-band variance (`0.5–0.8`):** Dominant source of remaining FPs (especially on capability-dense CLIs, debug adapters, and cloud SDKs) and FN wobble; model-side conditioning workstream rather than static suppression.
 - **Minified sink aliasing:** Heavy minifier aliasing can obscure Tier-1 AST sink names (partially mitigated by YARA, deobfuscation, and Stage 4).
-- **Ghidra Layer-1 gate:** The trusted-provider Layer-1 `BIN-*` gate has no severity floor, so Ghidra re-triage on complex legitimate native binaries can raise FPR if enabled corpus-wide.
 
 ## Reproducing
 
