@@ -19,14 +19,28 @@ pub struct BinaryScanConfig {
     pub enable_ghidra: bool,
     pub max_ghidra_binaries: usize,
     pub ghidra_timeout_secs: u64,
+    /// Skip expensive Ghidra headless decompilation when Stage-2 static analysis has already
+    /// established a `Critical/High` hard-invariant malware finding. Goblin fast triage always
+    /// still runs. Configurable via `ANTIBLUFF_GHIDRA_SKIP_ON_HARD_INVARIANT`.
+    pub skip_ghidra_on_hard_invariant: bool,
 }
 
 impl Default for BinaryScanConfig {
     fn default() -> Self {
+        let skip_ghidra_on_hard_invariant =
+            std::env::var("ANTIBLUFF_GHIDRA_SKIP_ON_HARD_INVARIANT")
+                .map(|v| {
+                    !matches!(
+                        v.trim().to_ascii_lowercase().as_str(),
+                        "0" | "false" | "no" | "off"
+                    )
+                })
+                .unwrap_or(true);
         Self {
             enable_ghidra: true,
             max_ghidra_binaries: 2,
             ghidra_timeout_secs: 25,
+            skip_ghidra_on_hard_invariant,
         }
     }
 }
@@ -75,6 +89,17 @@ impl BinaryAnalyzer {
     }
 
     pub fn analyze_artifact(&self, artifact: &ExtractedArtifact) -> Result<BinaryScanOutput> {
+        self.analyze_artifact_with_ghidra(artifact, self.config.enable_ghidra)
+    }
+
+    /// Run Goblin fast triage on all native binaries in `artifact`, optionally running
+    /// Ghidra headless decompilation when both `self.config.enable_ghidra` and `allow_ghidra`
+    /// are true.
+    pub fn analyze_artifact_with_ghidra(
+        &self,
+        artifact: &ExtractedArtifact,
+        allow_ghidra: bool,
+    ) -> Result<BinaryScanOutput> {
         let mut out = BinaryScanOutput::default();
         let mut ghidra_runs = 0usize;
         let mut seen_sha256 = std::collections::BTreeSet::new();
@@ -141,6 +166,7 @@ impl BinaryAnalyzer {
             out.suspicious_slices.append(&mut triage.suspicious_slices);
 
             if self.config.enable_ghidra
+                && allow_ghidra
                 && triage.should_escalate_to_ghidra
                 && ghidra_runs < self.config.max_ghidra_binaries
                 && bytes.len() <= 16 * 1024 * 1024
