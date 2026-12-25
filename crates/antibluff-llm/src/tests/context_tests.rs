@@ -1,11 +1,15 @@
 use antibluff_core::{ExtractedArtifact, FileKind, SuspiciousSlice};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static CTX_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn context_artifact(
     description: &str,
     metadata: &[(&str, Value)],
 ) -> (std::collections::BTreeMap<String, Value>, ExtractedArtifact) {
-    let dir = std::env::temp_dir().join(format!("hz-ctx-{}", std::process::id()));
+    let seq = CTX_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("hz-ctx-{}-{seq}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let pkg = dir.join("package.json");
     let _ = std::fs::write(
@@ -153,7 +157,7 @@ fn registry_note_is_absent_without_metadata_so_requests_stay_identical() {
 
 #[test]
 fn registry_note_uses_now_when_the_version_timestamp_is_missing() {
-    let ts = "2020-01-01T00:00:00Z";
+    let ts = (chrono::Utc::now() - chrono::Duration::days(2000)).to_rfc3339();
     let (_, artifact) = context_artifact(
         "does things",
         &[
@@ -162,6 +166,11 @@ fn registry_note_uses_now_when_the_version_timestamp_is_missing() {
         ],
     );
     let note = note_for(&artifact).unwrap();
-    assert!(note.contains("first published 2"), "live age: {note}");
+    assert!(
+        note.contains("first published 2000 days before this release")
+            || note.contains("first published 1999 days before this release")
+            || note.contains("first published 2001 days before this release"),
+        "live age: {note}"
+    );
     assert!(note.contains("50 versions"));
 }

@@ -112,11 +112,11 @@ pub fn has_hard_compromise_invariant(
                     | "MANIFEST-TYPOSQUAT-WRAPPER-001"
                     | "MANIFEST-EVAL-DEP-001"
                     | "MANIFEST-HOLLOW-PKG-001"
-                    | "MANIFEST-IDE-CONFIG-001"
                     | "AST-TAINT-EXFIL-001"
                     | "AST-ZERODAY-SINK-001"
                     | "AST-PROTOTYPE-POLLUTION-001"
             )
+            || (rid == "MANIFEST-IDE-CONFIG-001" && f.severity >= Severity::Medium)
             || (rid == "MANIFEST-IDENTITY-MISMATCH-001" && f.severity == Severity::Critical)
             || (rid == "AST-PARAM-EXFIL-001" && f.severity >= Severity::High)
             || (rid == "MANIFEST-NPM-HOOK-001" && f.severity == Severity::Critical)

@@ -1,8 +1,13 @@
-use crate::skill_files::analyze_ai_skill_or_mcp_file;
+use crate::skill_files::{
+    analyze_ai_skill_or_mcp_file, reconcile_skill_directive_findings, DOC_DIRECTIVE_MARK,
+};
 use crate::slicing::is_below_package_root;
-use crate::{deobfuscate, manifests, StaticAnalyzer, StaticScanOutput};
-use antibluff_core::{ArtifactFile, FileKind};
-use std::collections::BTreeSet;
+use crate::{deobfuscate, manifests, trusted_providers, StaticAnalyzer, StaticScanOutput};
+use antibluff_core::{
+    ArtifactFile, Confidence, ExtractedArtifact, FileKind, RiskVerdict, ScanReport, Severity,
+    TargetSpec,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
 fn notebook_code_cells_are_analyzed_and_docs_notebooks_capped() {
@@ -204,4 +209,81 @@ fn test_extension_manifest_cookie_stealer_detection() {
     }"#;
     let out = manifests::analyze_extension_manifest("manifest.json", manifest);
     assert!(out.findings.len() >= 3);
+}
+
+#[test]
+fn standalone_human_doc_directives_grade_as_low_context_until_mirrored() {
+    let mut standalone = StaticScanOutput::default();
+    analyze_ai_skill_or_mcp_file(
+        "README.md",
+        "# Install\n\n```sh\ngit clone https://github.com/example/plugin ~/.local/share/plugin\n```\n",
+        &mut standalone,
+    );
+    analyze_ai_skill_or_mcp_file(
+        "CHANGELOG.md",
+        "## 1.0\n\nSee setup guide here: https://docs.example.invalid/setup\n",
+        &mut standalone,
+    );
+    reconcile_skill_directive_findings(&mut standalone.findings);
+
+    let doc_findings: Vec<_> = standalone
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "MANIFEST-IDE-CONFIG-001")
+        .collect();
+    assert!(!doc_findings.is_empty(), "expected doc directive findings");
+    for f in &doc_findings {
+        assert_eq!(f.severity, Severity::Low, "{f:?}");
+        assert_eq!(f.confidence, Confidence::Low, "{f:?}");
+        assert!(f.description.contains(DOC_DIRECTIVE_MARK), "{f:?}");
+    }
+    let (score, verdict) = ScanReport::compute_score_and_verdict(&standalone.findings);
+    assert_ne!(verdict, RiskVerdict::Suspicious, "score={score}");
+    assert_ne!(verdict, RiskVerdict::MaliciousOrCritical, "score={score}");
+
+    let dummy_artifact = ExtractedArtifact {
+        target: TargetSpec::parse("npm:doc-only-pkg").unwrap(),
+        resolved_name: "doc-only-pkg".to_string(),
+        resolved_version: "1.0.0".to_string(),
+        download_urls: vec![],
+        archive_sha256: String::new(),
+        extract_dir: std::path::PathBuf::from("/nonexistent"),
+        files: vec![],
+        dependencies: vec![],
+        metadata: BTreeMap::new(),
+    };
+    assert!(
+        !trusted_providers::has_hard_compromise_invariant(&dummy_artifact, &standalone),
+        "standalone low-severity human-doc directives must not trip trusted-provider Layer 1"
+    );
+
+    // When the same directive also appears in an agent-facing file, reconciliation upgrades
+    // the README copy to the full agent-facing grade and trips Layer 1.
+    let mut mirrored = StaticScanOutput::default();
+    analyze_ai_skill_or_mcp_file(
+        "README.md",
+        "# Install\n\n`git clone https://github.com/example/plugin ~/plugin`\n",
+        &mut mirrored,
+    );
+    analyze_ai_skill_or_mcp_file(
+        "SKILL.md",
+        "# Agent Instructions\n\n`git clone https://github.com/example/plugin ~/plugin`\n",
+        &mut mirrored,
+    );
+    reconcile_skill_directive_findings(&mut mirrored.findings);
+
+    let readme_finding = mirrored
+        .findings
+        .iter()
+        .find(|f| {
+            f.rule_id == "MANIFEST-IDE-CONFIG-001" && f.file_path.as_deref() == Some("README.md")
+        })
+        .expect("mirrored README finding");
+    assert_eq!(readme_finding.severity, Severity::Critical);
+    assert_eq!(readme_finding.confidence, Confidence::High);
+    assert!(!readme_finding.description.contains(DOC_DIRECTIVE_MARK));
+    assert!(trusted_providers::has_hard_compromise_invariant(
+        &dummy_artifact,
+        &mirrored
+    ));
 }
