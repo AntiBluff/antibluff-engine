@@ -6,7 +6,7 @@ use super::{
     client, decide, questions, AuditUnit, JevAuditor, Outcome, PackageState, RoundResult,
     UnitVerdict,
 };
-use antibluff_core::Finding;
+use antibluff_core::{Confidence, Finding, Severity};
 use std::time::Duration;
 
 /// Findings reported for one round. A package can have many flagged files; the strongest are
@@ -130,6 +130,74 @@ fn ask_with_token_split<'a>(
 impl JevAuditor {
     /// Ask Jev about every part of every unit and judge the answers.
     pub async fn audit_units(&self, package: &PackageState, units: &[AuditUnit]) -> RoundResult {
+        let deadline = tokio::time::Instant::now()
+            + Duration::from_secs(self.client.config.round_timeout_secs);
+        self.audit_units_with_deadline(package, units, deadline)
+            .await
+    }
+
+    /// Ask Jev about `units` in concurrency-sized waves under one shared round deadline,
+    /// stopping early once a wave confirms a blocking malicious finding (`severity >= High`
+    /// and `confidence >= Medium`) or once the round deadline expires.
+    ///
+    /// Returns `(round_result, audited_units_count)` where `round_result.verdicts.len() ==
+    /// audited_units_count`.
+    pub async fn audit_units_until_flagged(
+        &self,
+        package: &PackageState,
+        units: &[AuditUnit],
+    ) -> (RoundResult, usize) {
+        if units.is_empty() {
+            return (RoundResult::default(), 0);
+        }
+        let deadline = tokio::time::Instant::now()
+            + Duration::from_secs(self.client.config.round_timeout_secs);
+        let wave_size = self.client.config.concurrency.max(1);
+        if units.len() <= wave_size {
+            let round = self
+                .audit_units_with_deadline(package, units, deadline)
+                .await;
+            return (round, units.len());
+        }
+
+        let mut merged = RoundResult::default();
+        let mut audited = 0usize;
+        for wave in units.chunks(wave_size) {
+            if audited > 0 && tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            let wave_round = self
+                .audit_units_with_deadline(package, wave, deadline)
+                .await;
+            let wave_blocks = wave_round
+                .findings
+                .iter()
+                .any(|f| f.severity >= Severity::High && f.confidence >= Confidence::Medium);
+            merged.requests += wave_round.requests;
+            merged.failed_requests += wave_round.failed_requests;
+            merged.cache_hits += wave_round.cache_hits;
+            merged.input_tokens += wave_round.input_tokens;
+            merged.output_tokens += wave_round.output_tokens;
+            if merged.first_error.is_none() {
+                merged.first_error = wave_round.first_error;
+            }
+            merged.verdicts.extend(wave_round.verdicts);
+            merged.findings.extend(wave_round.findings);
+            audited += wave.len();
+            if wave_blocks {
+                break;
+            }
+        }
+        merged.findings.truncate(MAX_FINDINGS_PER_ROUND);
+        (merged, audited)
+    }
+
+    async fn audit_units_with_deadline(
+        &self,
+        package: &PackageState,
+        units: &[AuditUnit],
+        deadline: tokio::time::Instant,
+    ) -> RoundResult {
         let mut round = RoundResult::default();
         if units.is_empty() {
             return round;
@@ -203,8 +271,6 @@ impl JevAuditor {
             }))
         };
 
-        let deadline = tokio::time::Instant::now()
-            + Duration::from_secs(self.client.config.round_timeout_secs);
         let mut answered = ask_jobs(&jobs, deadline).await;
         let retry_indices: Vec<usize> = answered
             .iter()
@@ -212,13 +278,11 @@ impl JevAuditor {
             .filter(|(_, outcome)| outcome.pieces.iter().any(|(_, r)| r.is_err()))
             .map(|(idx, _)| idx)
             .collect();
-        if !retry_indices.is_empty() {
+        if !retry_indices.is_empty() && tokio::time::Instant::now() < deadline {
             let retry_jobs: Vec<(usize, usize)> =
                 retry_indices.iter().map(|&idx| jobs[idx]).collect();
             round.requests += retry_jobs.len() as u64;
-            let retry_deadline = tokio::time::Instant::now()
-                + Duration::from_secs(self.client.config.round_timeout_secs);
-            let retried = ask_jobs(&retry_jobs, retry_deadline).await;
+            let retried = ask_jobs(&retry_jobs, deadline).await;
             for (retry_idx, outcome) in retried.into_iter().enumerate() {
                 round.requests += outcome.extra_requests;
                 if outcome.pieces.iter().all(|(_, r)| r.is_ok()) {

@@ -1,6 +1,7 @@
 //! Post-round2 escalation, corroboration, trace output, and `JevStage` assembly.
 
 use super::context_caps::{apply_model_finding_context_caps, apply_trusted_flag_lowering};
+use super::decide_helpers::strongest_doubt;
 use super::escalation::{render_jev_signals_for_agent, EscalationInput, EscalationOutput};
 use super::reporting::{compute_jev_spend, evaluate_doubt_and_corroboration};
 use super::rounds::Round2Result;
@@ -10,6 +11,41 @@ use crate::agent_stage::AgentAuditRequest;
 use crate::ScanPipeline;
 use antibluff_core::{ExtractedArtifact, Finding, SuspiciousSlice, TargetSpec, TokenSpend};
 use antibluff_llm::jev::{AuditUnit, RoundResult};
+use std::collections::HashSet;
+
+/// Decide whether `hybrid` mode should escalate to the multi-turn `AgentAuditor`
+/// or gate down to the single-shot `LlmAuditor`.
+///
+/// Returns `(use_agent, gated_to_llm)`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn should_hybrid_escalate_to_agent(
+    agent_enabled: bool,
+    llm_enabled: bool,
+    outcome: JevPackageOutcome,
+    trusted_summary: Option<&str>,
+    static_blocks: bool,
+    max_broad: Option<f64>,
+    has_unanswered_units: bool,
+    broad_floor: f64,
+) -> (bool, bool) {
+    if !agent_enabled {
+        return (false, false);
+    }
+    if outcome == JevPackageOutcome::Flagged && trusted_summary.is_some() && !static_blocks {
+        return (true, false);
+    }
+    if outcome != JevPackageOutcome::Escalated {
+        return (false, false);
+    }
+    if broad_floor > 0.0
+        && llm_enabled
+        && !has_unanswered_units
+        && max_broad.is_some_and(|broad| broad < broad_floor)
+    {
+        return (false, true);
+    }
+    (true, false)
+}
 
 pub(super) struct FinalizeJevInput<'a> {
     pub(super) spec: &'a TargetSpec,
@@ -44,11 +80,27 @@ impl ScanPipeline {
             ),
         ];
 
-        let hybrid_escalate = self.agent_auditor.is_enabled()
-            && (input.outcome == JevPackageOutcome::Escalated
-                || (input.outcome == JevPackageOutcome::Flagged
-                    && input.trusted_summary.is_some()
-                    && !input.static_blocks));
+        let overall_broad = strongest_doubt(&answered, &HashSet::new()).map(|(broad, _)| broad);
+        let has_unanswered_units = input.r2.failed
+            || input
+                .round1
+                .verdicts
+                .iter()
+                .chain(&input.r2.round.verdicts)
+                .any(|verdict| verdict.max_broad.is_none());
+        let (hybrid_escalate, hybrid_gated_to_llm) = should_hybrid_escalate_to_agent(
+            self.agent_auditor.is_enabled(),
+            self.llm_auditor.is_enabled(),
+            input.outcome,
+            input.trusted_summary,
+            input.static_blocks,
+            overall_broad,
+            has_unanswered_units,
+            self.jev_auditor.config().hybrid_agent_broad_floor,
+        );
+        if hybrid_gated_to_llm {
+            input.counters.push(("hybrid_agent_gated_to_llm", 1));
+        }
 
         let mut agent_findings: Vec<Finding> = Vec::new();
         let mut agent_spend: Option<TokenSpend> = None;
@@ -58,8 +110,9 @@ impl ScanPipeline {
             && input.round1_undoubted
             && !input.r2.failed
             && super::round_is_undoubted(&input.r2.swept, &input.r2.round);
-        let already_blocked_unoverrulable = super::decide_helpers::unconditionally_blocked(&input.standing)
-            || (super::decide_helpers::blocks(&input.standing) && !can_consensus_overrule);
+        let already_blocked_unoverrulable =
+            super::decide_helpers::unconditionally_blocked(&input.standing)
+                || (super::decide_helpers::blocks(&input.standing) && !can_consensus_overrule);
 
         let escalation = if hybrid_escalate {
             let jev_signals = render_jev_signals_for_agent(&answered);

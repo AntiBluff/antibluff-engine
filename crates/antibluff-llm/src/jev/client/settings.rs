@@ -61,6 +61,8 @@ impl JevConfig {
             part_chars: PART_CHARS,
             max_parts: MAX_PARTS,
             sweep_budget_chars,
+            sweep_max_files: 24,
+            hybrid_agent_broad_floor: 0.15,
             timeout_secs: timeout_secs.max(1),
             round_timeout_secs: round_timeout_secs.max(1),
             corroborate_static_above: fraction(corroborate_static_above, 0.45),
@@ -129,6 +131,21 @@ impl JevConfig {
     /// Override the maximum character count per code chunk sent to Jev (clamped to `>= 400`).
     pub fn with_part_chars(mut self, part_chars: usize) -> Self {
         self.part_chars = part_chars.max(400);
+        self
+    }
+
+    /// Override the maximum number of files audited in Round 2 (`0` = unlimited).
+    pub fn with_sweep_max_files(mut self, max_files: usize) -> Self {
+        self.sweep_max_files = max_files;
+        self
+    }
+
+    /// Override the `hybrid` broad-score floor below which undecided packages fall back
+    /// to single-shot `LlmAuditor` instead of multi-turn `AgentAuditor` (`0.0` = disabled).
+    pub fn with_hybrid_agent_broad_floor(mut self, floor: f64) -> Self {
+        if floor.is_finite() && floor >= 0.0 {
+            self.hybrid_agent_broad_floor = floor;
+        }
         self
     }
 }

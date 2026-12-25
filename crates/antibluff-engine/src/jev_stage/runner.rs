@@ -89,6 +89,7 @@ impl ScanPipeline {
 
         let round1_outcome = round1.outcome();
         let budget = jev.config().sweep_budget_chars;
+        let max_files = jev.config().sweep_max_files;
         let sweep_wanted = should_run_sweep(
             budget,
             &round1,
@@ -106,6 +107,7 @@ impl ScanPipeline {
                 &prior,
                 &r1_prep.units,
                 budget,
+                max_files,
                 target_label,
             )
             .await
@@ -114,6 +116,7 @@ impl ScanPipeline {
                 round: RoundResult::default(),
                 swept: Vec::new(),
                 left_out: 0,
+                early_stopped: 0,
                 failed: false,
             }
         };
@@ -165,6 +168,7 @@ impl ScanPipeline {
             &r2.round,
             r2.swept.len(),
             r2.left_out,
+            r2.early_stopped,
             r1_prep.guards.len(),
             overruled.len(),
             unchanged_credentials.len(),

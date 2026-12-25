@@ -62,6 +62,13 @@ pub struct JevConfig {
     pub max_parts: usize,
     /// Characters of unsliced files sent per package in the second round. 0 turns it off.
     pub sweep_budget_chars: usize,
+    /// Maximum number of unsliced files sent in the second round. 0 means unlimited.
+    pub sweep_max_files: usize,
+    /// Minimum `malicious_overall` broad score required before `hybrid` mode escalates an
+    /// undecided package to the multi-turn `AgentAuditor` when the single-shot `LlmAuditor`
+    /// is available. Below this floor, `hybrid` falls back to single-shot `LlmAuditor`.
+    /// 0.0 disables the floor and always escalates to the agent.
+    pub hybrid_agent_broad_floor: f64,
     pub timeout_secs: u64,
     /// Longest one round of one package may take, waiting for a free slot included.
     pub round_timeout_secs: u64,
@@ -98,6 +105,8 @@ impl JevConfig {
             part_chars: PART_CHARS,
             max_parts: MAX_PARTS,
             sweep_budget_chars: 0,
+            sweep_max_files: 0,
+            hybrid_agent_broad_floor: 0.15,
             timeout_secs: 60,
             round_timeout_secs: 300,
             corroborate_static_above: 0.45,
@@ -185,6 +194,8 @@ impl JevConfig {
                 .map(|n| (n as usize).max(2))
                 .unwrap_or(MAX_PARTS),
             sweep_budget_chars: number("JEV_SWEEP_BUDGET_CHARS").unwrap_or(600_000) as usize,
+            sweep_max_files: number("JEV_SWEEP_MAX_FILES").unwrap_or(24) as usize,
+            hybrid_agent_broad_floor: fraction("JEV_HYBRID_AGENT_BROAD_FLOOR", 0.15),
             timeout_secs: number("JEV_TIMEOUT_SECS").unwrap_or(90).max(1),
             round_timeout_secs: number("JEV_ROUND_TIMEOUT_SECS").unwrap_or(300).max(1),
             corroborate_static_above: fraction("JEV_CORROBORATE_STATIC_ABOVE", 0.45),

@@ -14,6 +14,7 @@ pub(super) struct Round2Result {
     pub(super) round: RoundResult,
     pub(super) swept: Vec<AuditUnit>,
     pub(super) left_out: usize,
+    pub(super) early_stopped: usize,
     pub(super) failed: bool,
 }
 
@@ -53,6 +54,7 @@ pub(super) async fn prepare_round1(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn run_sweep_round(
     jev: &JevAuditor,
     package: &PackageState,
@@ -60,6 +62,7 @@ pub(super) async fn run_sweep_round(
     prior: &[Finding],
     units: &[AuditUnit],
     budget: usize,
+    max_files: usize,
     target_label: &str,
 ) -> Round2Result {
     let artifact = artifact.clone();
@@ -69,10 +72,11 @@ pub(super) async fn run_sweep_round(
         round: RoundResult::default(),
         swept: Vec::new(),
         left_out: 0,
+        early_stopped: 0,
         failed: false,
     };
     match tokio::task::spawn_blocking(move || {
-        jev_inputs::sweep_units(&artifact, &shown, &prior, budget)
+        jev_inputs::sweep_units_with_limit(&artifact, &shown, &prior, budget, max_files)
     })
     .await
     {
@@ -86,7 +90,15 @@ pub(super) async fn run_sweep_round(
         }
     }
     if !result.swept.is_empty() {
-        result.round = jev.audit_units(package, &result.swept).await;
+        let total = result.swept.len();
+        let (round, audited) = jev.audit_units_until_flagged(package, &result.swept).await;
+        result.round = round;
+        if audited < total {
+            let skipped = total - audited;
+            result.swept.truncate(audited);
+            result.early_stopped = skipped;
+            result.left_out += skipped;
+        }
     }
     result
 }

