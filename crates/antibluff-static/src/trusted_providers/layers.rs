@@ -8,6 +8,33 @@ use crate::StaticScanOutput;
 use antibluff_core::{Confidence, ExtractedArtifact, FileKind, Finding, Severity};
 use std::fs;
 
+const TRUSTED_PROVIDER_DEESCALATION_MARKER: &str = "[trusted-provider: de-escalated";
+const TRUSTED_PROVIDER_DEESCALATION_SUFFIX: &str =
+    " [trusted-provider: de-escalated to Low — publisher identity verified; final judgement deferred to the semantic auditor]";
+
+/// Record of a Stage-2 finding whose confidence was lowered by trusted-provider Layer-2
+/// de-escalation, enabling exact restoration if Stage 3 trips Layer 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustedProviderDeescalation {
+    /// Index of the downgraded finding within `StaticScanOutput::findings` (or shifted into
+    /// the pipeline's combined findings vector).
+    pub finding_index: usize,
+    /// Original confidence prior to Layer-2 de-escalation.
+    pub original_confidence: Confidence,
+}
+
+/// Summary of post-Stage-3 trusted-provider reconciliation across combined Stage-2 and Stage-3
+/// findings.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PostBinaryTrustedProviderOutcome {
+    /// Number of Low/Medium binary or Ghidra capability findings lowered to Low confidence
+    /// (when Layer 1 found no hard compromise invariants).
+    pub binary_deescalated: usize,
+    /// Number of Stage-2 operational findings restored to their pre-de-escalation confidence
+    /// (when Stage 3 introduced a Layer-1 hard compromise invariant).
+    pub stage2_restored: usize,
+}
+
 /// Perform Two-Layer In-Depth Verification when an artifact belongs to a Verified Trusted Provider:
 /// - Layer 1 (Hard Compromise Invariant Gate): Never relaxes any package with obfuscation (`DEOBF-*`),
 ///   phantom dependencies, `.pth` persistence, YARA hits, High/Critical binary/Ghidra findings
@@ -20,6 +47,7 @@ pub fn verify_trusted_provider_findings(
     artifact: &ExtractedArtifact,
     combined: &mut StaticScanOutput,
 ) -> Option<VerifiedProviderMatch> {
+    combined.trusted_provider_deescalations.clear();
     let verified = verify_artifact_provenance(artifact)?;
 
     // Layer 1: Universal Hard Compromise Invariant Gate
@@ -34,7 +62,7 @@ pub fn verify_trusted_provider_findings(
     // Layer 2: De-escalate (never delete) install-time / operational findings for a verified
     // provider. Suspicious slices are preserved so the Stage 4 semantic auditor still runs.
     let hooks_verified_safe = operational::verify_all_lifecycle_hook_scripts(artifact, &verified);
-    for f in combined.findings.iter_mut() {
+    for (idx, f) in combined.findings.iter_mut().enumerate() {
         let rid = f.rule_id.as_str();
         let is_operational_ast = matches!(
             rid,
@@ -50,7 +78,14 @@ pub fn verify_trusted_provider_findings(
                 operational::is_script_file_operationally_safe(fpath, artifact, &verified)
             });
             if operationally_safe {
-                downgrade_for_trusted_provider(f);
+                if let Some(original_confidence) = downgrade_for_trusted_provider(f) {
+                    combined
+                        .trusted_provider_deescalations
+                        .push(TrustedProviderDeescalation {
+                            finding_index: idx,
+                            original_confidence,
+                        });
+                }
             }
             continue;
         }
@@ -64,21 +99,91 @@ pub fn verify_trusted_provider_findings(
                     | "MANIFEST-EXT-NATIVE-001"
             )
         {
-            downgrade_for_trusted_provider(f);
+            if let Some(original_confidence) = downgrade_for_trusted_provider(f) {
+                combined
+                    .trusted_provider_deescalations
+                    .push(TrustedProviderDeescalation {
+                        finding_index: idx,
+                        original_confidence,
+                    });
+            }
             continue;
         }
 
         if rid == "MANIFEST-NPM-HOOK-001" && hooks_verified_safe {
-            downgrade_for_trusted_provider(f);
+            if let Some(original_confidence) = downgrade_for_trusted_provider(f) {
+                combined
+                    .trusted_provider_deescalations
+                    .push(TrustedProviderDeescalation {
+                        finding_index: idx,
+                        original_confidence,
+                    });
+            }
             continue;
         }
 
         if is_low_or_medium_binary_capability(f) && f.confidence > Confidence::Low {
-            downgrade_for_trusted_provider(f);
+            if let Some(original_confidence) = downgrade_for_trusted_provider(f) {
+                combined
+                    .trusted_provider_deescalations
+                    .push(TrustedProviderDeescalation {
+                        finding_index: idx,
+                        original_confidence,
+                    });
+            }
         }
     }
 
     Some(verified)
+}
+
+/// Reconcile trusted-provider Layer 1 and Layer 2 after Stage 3 (native binary analysis)
+/// appends `BIN-*` and `GHIDRA-*` findings:
+/// - If Layer 1 now trips on any hard compromise invariant across the combined Stage-2 and
+///   Stage-3 findings (such as `BIN-MASQUERADE-EXT-001`, `BIN-RWX-001`,
+///   `BIN-COMPRESSED-PAYLOAD-001`, High `BIN-STR-001`/`BIN-PACKED-001`/`BIN-CAP-EXEC-NET-001`,
+///   or High/Critical `GHIDRA-SINK-001`), restore any Stage-2 findings previously lowered by
+///   Layer 2 back to their original confidence.
+/// - Otherwise, lower Low/Medium capability-only `BIN-*` and `GHIDRA-*` findings to Low
+///   confidence while keeping all binary/Ghidra slices intact for Stage 4.
+pub fn reconcile_trusted_provider_post_binary(
+    artifact: &ExtractedArtifact,
+    findings: &mut [Finding],
+    stage2_deescalations: &[TrustedProviderDeescalation],
+) -> PostBinaryTrustedProviderOutcome {
+    if has_hard_compromise_invariant_in_findings(artifact, findings) {
+        let stage2_restored = restore_trusted_provider_findings(findings, stage2_deescalations);
+        return PostBinaryTrustedProviderOutcome {
+            binary_deescalated: 0,
+            stage2_restored,
+        };
+    }
+    let binary_deescalated = deescalate_trusted_provider_binary_findings_unchecked(findings);
+    PostBinaryTrustedProviderOutcome {
+        binary_deescalated,
+        stage2_restored: 0,
+    }
+}
+
+/// Restore Stage-2 findings that were downgraded by trusted-provider Layer-2 de-escalation back
+/// to their original confidence and remove the trusted-provider de-escalation suffix.
+pub fn restore_trusted_provider_findings(
+    findings: &mut [Finding],
+    deescalations: &[TrustedProviderDeescalation],
+) -> usize {
+    let mut restored = 0;
+    for entry in deescalations {
+        let Some(f) = findings.get_mut(entry.finding_index) else {
+            continue;
+        };
+        if !f.description.contains(TRUSTED_PROVIDER_DEESCALATION_MARKER) {
+            continue;
+        }
+        strip_trusted_provider_deescalation_note(&mut f.description);
+        f.confidence = entry.original_confidence;
+        restored += 1;
+    }
+    restored
 }
 
 /// Layer 2 (Post-Binary): De-escalate Low/Medium capability-only `BIN-*` and `GHIDRA-*`
@@ -94,6 +199,10 @@ pub fn deescalate_trusted_provider_binary_findings(
     if has_hard_compromise_invariant_in_findings(artifact, findings) {
         return 0;
     }
+    deescalate_trusted_provider_binary_findings_unchecked(findings)
+}
+
+fn deescalate_trusted_provider_binary_findings_unchecked(findings: &mut [Finding]) -> usize {
     let mut lowered = 0;
     for f in findings.iter_mut() {
         if is_low_or_medium_binary_capability(f) && f.confidence > Confidence::Low {
@@ -114,15 +223,35 @@ fn is_low_or_medium_binary_capability(f: &Finding) -> bool {
 
 /// De-escalate a finding on a verified-provider artifact to Low confidence so it stays visible in
 /// the report but no longer counts as a strong finding or a hard invariant. Never deletes it.
-fn downgrade_for_trusted_provider(f: &mut Finding) {
+/// Returns the prior confidence when the finding was modified.
+fn downgrade_for_trusted_provider(f: &mut Finding) -> Option<Confidence> {
+    let already_marked = f.description.contains(TRUSTED_PROVIDER_DEESCALATION_MARKER);
+    if f.confidence == Confidence::Low && already_marked {
+        return None;
+    }
+    let original = f.confidence;
     f.confidence = Confidence::Low;
-    const MARKER: &str = "[trusted-provider: de-escalated";
-    if !f.description.contains(MARKER) {
+    if !already_marked {
         f.description = format!(
-            "{} {} to Low — publisher identity verified; final judgement deferred to the semantic auditor]",
+            "{}{}",
             f.description.trim_end(),
-            MARKER
+            TRUSTED_PROVIDER_DEESCALATION_SUFFIX
         );
+    }
+    Some(original)
+}
+
+fn strip_trusted_provider_deescalation_note(description: &mut String) {
+    if let Some(stripped) = description.strip_suffix(TRUSTED_PROVIDER_DEESCALATION_SUFFIX) {
+        *description = stripped.to_string();
+        return;
+    }
+    if let Some(start) = description.find(TRUSTED_PROVIDER_DEESCALATION_MARKER) {
+        let trim_start = description[..start].trim_end().len();
+        if let Some(rel_end) = description[start..].find(']') {
+            let after = &description[start + rel_end + 1..];
+            *description = format!("{}{}", &description[..trim_start], after);
+        }
     }
 }
 

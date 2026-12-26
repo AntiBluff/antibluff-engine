@@ -8,7 +8,7 @@ use antibluff_core::{ExtractedArtifact, FileKind};
 use serde_json::Value;
 use std::fs;
 
-pub(super) fn verify_browser_extension_manifest(
+pub(in crate::trusted_providers) fn verify_browser_extension_manifest(
     resolved_name: &str,
     doc: &Value,
     catalog: &BrowserExtensionCatalog,

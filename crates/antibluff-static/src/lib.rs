@@ -38,6 +38,10 @@ pub struct StaticScanOutput {
     pub findings: Vec<Finding>,
     pub suspicious_slices: Vec<SuspiciousSlice>,
     pub trusted_provider: Option<trusted_providers::VerifiedProviderMatch>,
+    /// Stage-2 findings downgraded by trusted-provider Layer-2 de-escalation, recorded with
+    /// their pre-de-escalation confidence so post-Stage-3 reconciliation can restore them if
+    /// Stage 3 trips Layer 1.
+    pub trusted_provider_deescalations: Vec<trusted_providers::TrustedProviderDeescalation>,
     /// Files served from the content-addressed per-file cache during this call.
     pub file_cache_hits: usize,
     /// Files analyzed because the cache had no entry.

@@ -28,7 +28,7 @@ fn pypi_url_names_package(url: &str, pkg_name: &str, prefixes: &[String]) -> boo
         .any(|tok| url_norm.contains(&normalize_pypi_name(tok)))
 }
 
-pub(super) fn verify_pypi_metadata(
+pub(in crate::trusted_providers) fn verify_pypi_metadata(
     raw: &str,
     catalog: &PypiCatalog,
 ) -> Option<VerifiedProviderMatch> {

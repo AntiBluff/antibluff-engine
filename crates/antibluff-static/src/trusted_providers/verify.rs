@@ -12,6 +12,12 @@ use std::fs;
 
 pub(crate) use urls::extract_http_urls;
 pub(super) use urls::url_belongs_to_provider;
+#[cfg(test)]
+pub(super) use {
+    extensions::verify_browser_extension_manifest,
+    npm_ide::{verify_ide_extension_manifest, verify_npm_manifest},
+    pypi::verify_pypi_metadata,
+};
 
 /// Verify whether an extracted artifact originates from a trusted provider / canonical popular package
 /// across npm, PyPI, Chrome/Firefox Browser Extensions, VS Code IDE Extensions, Homebrew, or AI Skills.

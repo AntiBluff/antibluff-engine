@@ -542,3 +542,277 @@ fn post_binary_deescalation_blocks_when_any_hard_invariant_present() {
     );
     assert_eq!(with_deobf[1].confidence, Confidence::Medium);
 }
+
+#[test]
+fn post_binary_reconciliation_restores_stage2_hooks_when_stage3_trips_layer1() {
+    use antibluff_core::{
+        ArtifactFile, Confidence, DetectionEngine, ExtractedArtifact, FileKind, RiskVerdict,
+        ScanReport, Severity, ThreatCategory,
+    };
+
+    let dir = std::env::temp_dir().join(format!("ab-tp-post-bin-restore-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let pkg = dir.join("package.json");
+    let manifest = serde_json::json!({
+        "name": "@google/jules",
+        "repository": { "type": "git", "url": "git+https://github.com/google-labs-code/jules-awesome-list.git" },
+        "homepage": "https://jules.google",
+        "scripts": { "postinstall": "node install.js" }
+    });
+    fs::write(&pkg, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    let install_js = dir.join("install.js");
+    fs::write(&install_js, "console.log('verified setup');\n").unwrap();
+
+    let artifact = ExtractedArtifact {
+        target: antibluff_core::TargetSpec::parse("npm:@google/jules").unwrap(),
+        resolved_name: "@google/jules".to_string(),
+        resolved_version: "1.0.0".to_string(),
+        download_urls: vec![],
+        archive_sha256: String::new(),
+        extract_dir: dir.clone(),
+        files: vec![
+            ArtifactFile {
+                relative_path: "package/package.json".to_string(),
+                absolute_path: pkg.clone(),
+                size_bytes: fs::metadata(&pkg).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::ManifestJson,
+            },
+            ArtifactFile {
+                relative_path: "package/install.js".to_string(),
+                absolute_path: install_js.clone(),
+                size_bytes: fs::metadata(&install_js).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::JavaScript,
+            },
+        ],
+        dependencies: vec![],
+        metadata: Default::default(),
+    };
+
+    let mut hook = mock_finding(
+        "MANIFEST-NPM-HOOK-001",
+        "Lifecycle install hook",
+        Severity::High,
+        Confidence::High,
+        DetectionEngine::ManifestAudit,
+    );
+    hook.category = ThreatCategory::InstallHookExecution;
+    hook.file_path = Some("package/package.json".to_string());
+    hook.file_kind = Some(FileKind::ManifestJson);
+
+    let mut install_exec = mock_finding(
+        "AST-INSTALL-EXEC-001",
+        "Install script executes helper",
+        Severity::Medium,
+        Confidence::Medium,
+        DetectionEngine::AstTaint,
+    );
+    install_exec.category = ThreatCategory::InstallHookExecution;
+    install_exec.file_path = Some("package/install.js".to_string());
+    install_exec.file_kind = Some(FileKind::JavaScript);
+
+    // Stage 2: no hard compromise invariant yet, so Layer 2 lowers both findings to Low.
+    let mut stage2_out = crate::StaticScanOutput::default();
+    stage2_out.findings.push(hook);
+    stage2_out.findings.push(install_exec);
+    assert!(verify_trusted_provider_findings(&artifact, &mut stage2_out).is_some());
+    assert_eq!(stage2_out.trusted_provider_deescalations.len(), 2);
+    assert_eq!(stage2_out.findings[0].confidence, Confidence::Low);
+    assert_eq!(stage2_out.findings[1].confidence, Confidence::Low);
+    assert!(stage2_out.findings[0]
+        .description
+        .contains("[trusted-provider: de-escalated"));
+
+    // Stage 3 appends a High/Critical binary compromise invariant.
+    let mut masquerade = mock_finding(
+        "BIN-MASQUERADE-EXT-001",
+        "Native Mach-O Binary Disguised with '.js' Source/Text Extension",
+        Severity::Critical,
+        Confidence::High,
+        DetectionEngine::GoblinBinary,
+    );
+    masquerade.category = ThreatCategory::BackdoorObfuscation;
+    masquerade.file_path = Some("package/index.js".to_string());
+    stage2_out.findings.push(masquerade);
+
+    // Before retroactive restoration, Stage-2 hooks are stuck at Low so verdict is only Suspicious.
+    let (_, before_verdict) = ScanReport::compute_score_and_verdict(&stage2_out.findings);
+    assert_eq!(before_verdict, RiskVerdict::Suspicious);
+
+    // Post-Stage-3 reconciliation trips Layer 1 and restores both Stage-2 findings.
+    let outcome = reconcile_trusted_provider_post_binary(
+        &artifact,
+        &mut stage2_out.findings,
+        &stage2_out.trusted_provider_deescalations,
+    );
+    assert_eq!(outcome.stage2_restored, 2);
+    assert_eq!(outcome.binary_deescalated, 0);
+    assert_eq!(stage2_out.findings[0].confidence, Confidence::High);
+    assert_eq!(stage2_out.findings[1].confidence, Confidence::Medium);
+    assert!(!stage2_out.findings[0]
+        .description
+        .contains("[trusted-provider: de-escalated"));
+    assert!(!stage2_out.findings[1]
+        .description
+        .contains("[trusted-provider: de-escalated"));
+
+    // Two distinct evidence classes (BinaryAnomaly + InstallHook) now score MaliciousOrCritical.
+    let (_, after_verdict) = ScanReport::compute_score_and_verdict(&stage2_out.findings);
+    assert_eq!(after_verdict, RiskVerdict::MaliciousOrCritical);
+
+    // Idempotent on repeat invocation.
+    let repeat = reconcile_trusted_provider_post_binary(
+        &artifact,
+        &mut stage2_out.findings,
+        &stage2_out.trusted_provider_deescalations,
+    );
+    assert_eq!(repeat.stage2_restored, 0);
+    assert_eq!(repeat.binary_deescalated, 0);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn post_binary_reconciliation_keeps_stage2_deescalation_on_low_medium_binary_signals() {
+    use antibluff_core::{
+        ArtifactFile, Confidence, DetectionEngine, ExtractedArtifact, FileKind, RiskVerdict,
+        ScanReport, Severity, ThreatCategory,
+    };
+
+    let dir = std::env::temp_dir().join(format!("ab-tp-post-bin-clean-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let pkg = dir.join("package.json");
+    let manifest = serde_json::json!({
+        "name": "@google/jules",
+        "repository": { "type": "git", "url": "git+https://github.com/google-labs-code/jules-awesome-list.git" },
+        "homepage": "https://jules.google",
+        "scripts": { "postinstall": "node install.js" }
+    });
+    fs::write(&pkg, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    let install_js = dir.join("install.js");
+    fs::write(&install_js, "console.log('verified setup');\n").unwrap();
+
+    let artifact = ExtractedArtifact {
+        target: antibluff_core::TargetSpec::parse("npm:@google/jules").unwrap(),
+        resolved_name: "@google/jules".to_string(),
+        resolved_version: "1.0.0".to_string(),
+        download_urls: vec![],
+        archive_sha256: String::new(),
+        extract_dir: dir.clone(),
+        files: vec![
+            ArtifactFile {
+                relative_path: "package/package.json".to_string(),
+                absolute_path: pkg.clone(),
+                size_bytes: fs::metadata(&pkg).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::ManifestJson,
+            },
+            ArtifactFile {
+                relative_path: "package/install.js".to_string(),
+                absolute_path: install_js.clone(),
+                size_bytes: fs::metadata(&install_js).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::JavaScript,
+            },
+        ],
+        dependencies: vec![],
+        metadata: Default::default(),
+    };
+
+    let mut hook = mock_finding(
+        "MANIFEST-NPM-HOOK-001",
+        "Lifecycle install hook",
+        Severity::High,
+        Confidence::High,
+        DetectionEngine::ManifestAudit,
+    );
+    hook.category = ThreatCategory::InstallHookExecution;
+
+    let mut stage2_out = crate::StaticScanOutput::default();
+    stage2_out.findings.push(hook);
+    assert!(verify_trusted_provider_findings(&artifact, &mut stage2_out).is_some());
+    assert_eq!(stage2_out.trusted_provider_deescalations.len(), 1);
+
+    stage2_out.findings.push(mock_finding(
+        "BIN-CODESIGN-ADHOC-001",
+        "Ad-hoc Signed Mach-O Binary",
+        Severity::Low,
+        Confidence::High,
+        DetectionEngine::GoblinBinary,
+    ));
+    stage2_out.findings.push(mock_finding(
+        "BIN-CAP-EXEC-NET-001",
+        "Native Binary Combines Network and Exec Imports",
+        Severity::Medium,
+        Confidence::Medium,
+        DetectionEngine::GoblinBinary,
+    ));
+
+    let outcome = reconcile_trusted_provider_post_binary(
+        &artifact,
+        &mut stage2_out.findings,
+        &stage2_out.trusted_provider_deescalations,
+    );
+    assert_eq!(outcome.stage2_restored, 0);
+    assert_eq!(outcome.binary_deescalated, 2);
+    assert!(stage2_out
+        .findings
+        .iter()
+        .all(|f| f.confidence == Confidence::Low));
+
+    let (score, verdict) = ScanReport::compute_score_and_verdict(&stage2_out.findings);
+    assert_eq!(score, 0);
+    assert_eq!(verdict, RiskVerdict::Clean);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn restore_trusted_provider_findings_handles_offset_indices_and_guards_unmarked() {
+    use antibluff_core::{Confidence, DetectionEngine, Severity};
+
+    let mut findings = vec![
+        mock_finding(
+            "OSV-CVE-2025-0001",
+            "CVE finding before static offset",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::OsvCve,
+        ),
+        mock_finding(
+            "MANIFEST-NPM-HOOK-001",
+            "Lifecycle install hook",
+            Severity::High,
+            Confidence::Low,
+            DetectionEngine::ManifestAudit,
+        ),
+    ];
+    findings[1].description.push_str(
+        " [trusted-provider: de-escalated to Low — publisher identity verified; final judgement deferred to the semantic auditor]",
+    );
+
+    let restored = restore_trusted_provider_findings(
+        &mut findings,
+        &[
+            TrustedProviderDeescalation {
+                finding_index: 0, // unmarked CVE finding — must be ignored
+                original_confidence: Confidence::High,
+            },
+            TrustedProviderDeescalation {
+                finding_index: 1, // marked Stage-2 finding — must be restored
+                original_confidence: Confidence::High,
+            },
+            TrustedProviderDeescalation {
+                finding_index: 99, // out of bounds — must be ignored
+                original_confidence: Confidence::High,
+            },
+        ],
+    );
+    assert_eq!(restored, 1);
+    assert_eq!(findings[0].confidence, Confidence::Medium);
+    assert_eq!(findings[1].confidence, Confidence::High);
+    assert_eq!(findings[1].description, "synthetic test finding");
+}

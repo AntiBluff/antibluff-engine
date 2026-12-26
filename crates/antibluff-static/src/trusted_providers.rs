@@ -14,11 +14,15 @@ const EMBEDDED_BREW_SKILLS_CATALOG: &str =
 
 mod catalogs;
 mod layers;
+#[cfg(test)]
+mod tests;
 mod verify;
 
 pub use catalogs::{global_catalogs, UnifiedTrustedCatalogs, VerifiedProviderMatch};
 pub use layers::{
     deescalate_trusted_provider_binary_findings, has_hard_compromise_invariant,
-    has_hard_compromise_invariant_in_findings, verify_trusted_provider_findings,
+    has_hard_compromise_invariant_in_findings, reconcile_trusted_provider_post_binary,
+    restore_trusted_provider_findings, verify_trusted_provider_findings,
+    PostBinaryTrustedProviderOutcome, TrustedProviderDeescalation,
 };
 pub(crate) use verify::{extract_http_urls, verify_artifact_provenance};

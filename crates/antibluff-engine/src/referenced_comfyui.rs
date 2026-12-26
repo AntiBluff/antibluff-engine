@@ -144,6 +144,13 @@ impl ScanPipeline {
                 &mut ref_timings,
             )
             .await?;
+        Self::reconcile_post_binary_trusted_provider(
+            &ref_artifact,
+            &cve_static,
+            &label,
+            &mut ref_findings,
+            &mut ref_timings,
+        );
         self.run_provenance_stage(
             &ref_artifact,
             options,

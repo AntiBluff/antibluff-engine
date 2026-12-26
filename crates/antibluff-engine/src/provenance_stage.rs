@@ -14,7 +14,10 @@ impl ScanPipeline {
         release: &ExtractedArtifact,
         enable_binary: bool,
     ) -> Vec<Finding> {
-        let mut findings = self.static_analyzer.analyze_artifact(release).findings;
+        let static_out = self.static_analyzer.analyze_artifact(release);
+        let is_trusted_provider = static_out.trusted_provider.is_some();
+        let stage2_deescalations = static_out.trusted_provider_deescalations;
+        let mut findings = static_out.findings;
         if enable_binary {
             let triage_only = BinaryAnalyzer::with_cache_dir(
                 BinaryScanConfig {
@@ -30,6 +33,13 @@ impl ScanPipeline {
                     release.resolved_name,
                     release.resolved_version
                 ),
+            }
+            if is_trusted_provider {
+                antibluff_static::trusted_providers::reconcile_trusted_provider_post_binary(
+                    release,
+                    &mut findings,
+                    &stage2_deescalations,
+                );
             }
         }
         findings
