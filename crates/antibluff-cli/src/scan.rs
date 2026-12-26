@@ -16,10 +16,16 @@ pub async fn run_scan(args: ScanArgs) -> Result<()> {
         ..FetchConfig::default()
     };
 
+    let default_binary_cfg = BinaryScanConfig::default();
     let binary_cfg = BinaryScanConfig {
         enable_ghidra: !args.no_ghidra,
         max_ghidra_binaries: args.max_ghidra_binaries,
         ghidra_timeout_secs: args.ghidra_timeout,
+        skip_ghidra_on_hard_invariant: if args.force_ghidra {
+            false
+        } else {
+            default_binary_cfg.skip_ghidra_on_hard_invariant
+        },
     };
 
     let llm_cfg = LlmConfig::from_env_or_flags(

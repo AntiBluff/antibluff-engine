@@ -63,6 +63,10 @@ pub struct ScanArgs {
     #[arg(long)]
     pub no_ghidra: bool,
 
+    /// Run Ghidra headless decompilation even when Stage-2 static analysis already established a Critical/High hard-invariant finding
+    #[arg(long)]
+    pub force_ghidra: bool,
+
     /// Maximum seconds per binary for Ghidra headless analysis
     #[arg(long, env = "ANTIBLUFF_GHIDRA_TIMEOUT_SECS", default_value_t = 25)]
     pub ghidra_timeout: u64,
