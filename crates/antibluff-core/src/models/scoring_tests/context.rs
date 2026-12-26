@@ -214,3 +214,54 @@ fn extensionless_script_is_not_treated_as_native_binary() {
         EvidenceClass::BinaryCapability
     );
 }
+
+#[test]
+fn comfyui_env_mutation_classifies_as_manifest_anomaly_and_stays_low_risk() {
+    let findings = vec![
+        at(
+            finding(
+                "COMFYUI-NODE-ENV-MUTATION-001",
+                "ComfyUI Custom Node Prepends to Global sys.path",
+                Severity::Medium,
+                Confidence::Medium,
+                ThreatCategory::DangerousPermission,
+            ),
+            "__init__.py",
+            3,
+            3,
+            DetectionEngine::ManifestAudit,
+        ),
+        at(
+            finding(
+                "COMFYUI-NODE-ENV-MUTATION-001",
+                "ComfyUI Custom Node Overrides sys.modules Registry",
+                Severity::Medium,
+                Confidence::Medium,
+                ThreatCategory::DangerousPermission,
+            ),
+            "__init__.py",
+            5,
+            5,
+            DetectionEngine::ManifestAudit,
+        ),
+        at(
+            finding(
+                "COMFYUI-NODE-ENV-MUTATION-001",
+                "ComfyUI Custom Node Monkey-Patches Core ComfyUI Module",
+                Severity::Medium,
+                Confidence::Medium,
+                ThreatCategory::DangerousPermission,
+            ),
+            "patch.py",
+            10,
+            10,
+            DetectionEngine::ManifestAudit,
+        ),
+    ];
+    for f in &findings {
+        assert_eq!(evidence_class(f), EvidenceClass::ManifestAnomaly);
+    }
+    let (score, verdict) = ScanReport::compute_score_and_verdict(&findings);
+    assert_eq!(verdict, RiskVerdict::LowRisk);
+    assert!(score > 0 && score < 35, "score={score}");
+}

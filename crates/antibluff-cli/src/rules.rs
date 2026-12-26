@@ -61,6 +61,7 @@ const BUILTIN_RULES: &[(&str, &str, &str)] = &[
     ("COMFYUI-NODE-INSTALLER-001", "HIGH/MEDIUM", "ComfyUI custom node `install.py` executing commands/network payloads or runtime `subprocess` `pip install`"),
     ("COMFYUI-NODE-ROUTE-TRAVERSAL-001", "HIGH", "ComfyUI PromptServer HTTP route reading/writing files from request input without a path containment check"),
     ("COMFYUI-NODE-UNSAFE-LOAD-001", "HIGH", "ComfyUI custom node calling `torch.load` without `weights_only=True` or using `pickle`/`dill`/`marshal`"),
+    ("COMFYUI-NODE-ENV-MUTATION-001", "MEDIUM/LOW", "ComfyUI custom node mutating global `sys.path`, overriding `sys.modules`, or monkey-patching core ComfyUI modules (`comfy.*`, `folder_paths`, `nodes`, `server`, `execution`)"),
     ("MANIFEST-EXT-COOKIES-001", "HIGH", "Browser extension requesting cookies + a universal host pattern"),
     ("MANIFEST-EXT-DEBUGGER-001", "CRITICAL", "Browser extension requesting the Chrome DevTools debugger permission"),
     ("MANIFEST-EXT-NATIVE-001", "HIGH", "Browser extension requesting nativeMessaging"),

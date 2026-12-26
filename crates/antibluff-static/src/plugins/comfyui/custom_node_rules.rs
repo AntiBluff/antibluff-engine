@@ -1,4 +1,4 @@
-//! ComfyUI custom node pack Python checks (install.py, PromptServer route traversal, unsafe torch.load).
+//! ComfyUI custom node pack Python checks (install.py, PromptServer route traversal, unsafe torch.load, runtime environment mutations).
 
 use crate::manifests::ManifestAnalysisOutput;
 use crate::plugins::helpers::{file_name, finding, locate, read_text};
@@ -43,13 +43,54 @@ re!(
     path_containment_re,
     r#"(?:os\.path\.realpath|os\.path\.abspath|os\.path\.commonpath|is_relative_to|\.resolve\s*\(|secure_filename|_safe_name|safe_name|sanitize_filename|is_safe_path)"#
 );
-re!(
-    torch_load_call_re,
-    r#"torch\.load\s*\("#
-);
+re!(torch_load_call_re, r#"torch\.load\s*\("#);
 re!(
     pickle_load_re,
     r#"(?:pickle|cPickle|dill|marshal)\.loads?\s*\("#
+);
+re!(
+    import_sys_re,
+    r#"\b(?:import\s+[^;\n]*\bsys\b|from\s+sys\s+import\b)"#
+);
+re!(
+    import_comfy_re,
+    r#"\b(?:import\s+[^;\n]*\bcomfy(?:\.[A-Za-z_][A-Za-z0-9_]*)*\b|from\s+comfy(?:\.[A-Za-z_][A-Za-z0-9_]*)*\s+import\b)"#
+);
+re!(
+    import_folder_paths_re,
+    r#"\b(?:import\s+[^;\n]*\bfolder_paths\b|from\s+folder_paths\s+import\b)"#
+);
+re!(
+    import_nodes_re,
+    r#"\b(?:import\s+[^;\n]*\bnodes\b|from\s+nodes\s+import\b)"#
+);
+re!(
+    import_server_re,
+    r#"\b(?:import\s+[^;\n]*\bserver\b|from\s+server\s+import\b)"#
+);
+re!(
+    import_execution_re,
+    r#"\b(?:import\s+[^;\n]*\bexecution\b|from\s+execution\s+import\b)"#
+);
+re!(
+    sys_path_prepend_re,
+    r#"(?:\bsys\.path\.insert\s*\(\s*0\s*,|\bsys\.path\s*\[\s*:?\s*0\s*\]\s*=\s*[^=])"#
+);
+re!(
+    sys_path_mutate_re,
+    r#"\bsys\.path\.(?:append|extend|insert)\s*\("#
+);
+re!(
+    sys_modules_mutate_re,
+    r#"(?:\bsys\.modules\s*\[[^\]]+\]\s*=\s*[^=]|\bsys\.modules\.(?:setdefault|update|pop)\s*\(|\bdel\s+sys\.modules\s*\[)"#
+);
+re!(
+    core_monkeypatch_assign_re,
+    r#"(?:^|;)\s*(comfy(?:\.[A-Za-z_][A-Za-z0-9_]*){1,4}|(?:folder_paths|nodes|server|execution|PromptServer|PromptExecutor|ModelPatcher)(?:\.[A-Za-z_][A-Za-z0-9_]*){1,3})\s*=\s*[^=]"#
+);
+re!(
+    core_monkeypatch_setattr_re,
+    r#"\bsetattr\s*\(\s*(comfy(?:\.[A-Za-z_][A-Za-z0-9_]*){0,3}|(?:folder_paths|nodes|server|execution|PromptServer|PromptExecutor|ModelPatcher)(?:\.[A-Za-z_][A-Za-z0-9_]*){0,2})\s*,"#
 );
 
 /// Whether the artifact looks like a ComfyUI custom node repository/pack.
@@ -115,6 +156,7 @@ pub(super) fn analyze_custom_node_pack(
 
         check_route_traversal(rel, &text, out);
         check_unsafe_torch_load(rel, &text, out);
+        check_env_mutations(rel, &text, out);
     }
 }
 
@@ -123,7 +165,10 @@ fn check_install_py(rel: &str, text: &str, out: &mut ManifestAnalysisOutput) {
         return;
     };
     let has_net = install_net_re().is_match(text);
-    let is_pip_only = pip_subprocess_re().is_match(text) && !has_net && !text.contains("eval(") && !text.contains("exec(");
+    let is_pip_only = pip_subprocess_re().is_match(text)
+        && !has_net
+        && !text.contains("eval(")
+        && !text.contains("exec(");
     let (sev, conf, desc) = if is_pip_only {
         (
             Severity::Medium,
@@ -140,7 +185,10 @@ fn check_install_py(rel: &str, text: &str, out: &mut ManifestAnalysisOutput) {
         (
             Severity::Medium,
             Confidence::High,
-            format!("`{}` executes commands or dynamic code during custom node installation.", rel),
+            format!(
+                "`{}` executes commands or dynamic code during custom node installation.",
+                rel
+            ),
         )
     };
     out.findings.push(finding(
@@ -304,4 +352,237 @@ fn extract_balanced_call(text: &str, call_start: usize, open_paren_end: usize) -
         i += 1;
     }
     None
+}
+
+#[derive(Default)]
+struct ComfyCoreImports {
+    sys: bool,
+    comfy: bool,
+    folder_paths: bool,
+    nodes: bool,
+    server: bool,
+    execution: bool,
+}
+
+impl ComfyCoreImports {
+    fn from_lines(lines: &[(usize, String)]) -> Self {
+        let mut imports = Self::default();
+        for (_, code) in lines {
+            if !imports.sys && import_sys_re().is_match(code) {
+                imports.sys = true;
+            }
+            if !imports.comfy && import_comfy_re().is_match(code) {
+                imports.comfy = true;
+            }
+            if !imports.folder_paths && import_folder_paths_re().is_match(code) {
+                imports.folder_paths = true;
+            }
+            if !imports.nodes && import_nodes_re().is_match(code) {
+                imports.nodes = true;
+            }
+            if !imports.server && import_server_re().is_match(code) {
+                imports.server = true;
+            }
+            if !imports.execution && import_execution_re().is_match(code) {
+                imports.execution = true;
+            }
+        }
+        imports
+    }
+
+    fn allows_core_target(&self, target: &str) -> bool {
+        match target.split('.').next().unwrap_or("") {
+            "comfy" | "ModelPatcher" => self.comfy,
+            "folder_paths" => self.folder_paths,
+            "nodes" => self.nodes,
+            "server" | "PromptServer" => self.server,
+            "execution" | "PromptExecutor" => self.execution,
+            _ => false,
+        }
+    }
+}
+
+/// Return 1-based `(line_number, code_without_comments_or_docstrings)` pairs for Python source.
+fn active_python_lines(text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut triple_delim: Option<u8> = None;
+
+    for (idx, raw_line) in text.lines().enumerate() {
+        let bytes = raw_line.as_bytes();
+        let mut buf = String::with_capacity(raw_line.len());
+        let mut i = 0usize;
+        let mut quote: Option<u8> = None;
+
+        while i < bytes.len() {
+            if let Some(td) = triple_delim {
+                if i + 2 < bytes.len() && bytes[i] == td && bytes[i + 1] == td && bytes[i + 2] == td
+                {
+                    triple_delim = None;
+                    i += 3;
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
+
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == b'\\' && i + 1 < bytes.len() {
+                    buf.push(b as char);
+                    buf.push(bytes[i + 1] as char);
+                    i += 2;
+                    continue;
+                }
+                buf.push(b as char);
+                if b == q {
+                    quote = None;
+                }
+                i += 1;
+                continue;
+            }
+
+            if b == b'#' {
+                break;
+            }
+            if (b == b'"' || b == b'\'')
+                && i + 2 < bytes.len()
+                && bytes[i + 1] == b
+                && bytes[i + 2] == b
+            {
+                triple_delim = Some(b);
+                i += 3;
+                continue;
+            }
+            if b == b'"' || b == b'\'' {
+                quote = Some(b);
+                buf.push(b as char);
+                i += 1;
+                continue;
+            }
+            // Preserve UTF-8 characters safely when copying non-ASCII bytes.
+            if let Some(ch) = raw_line[i..].chars().next() {
+                buf.push(ch);
+                i += ch.len_utf8();
+            } else {
+                i += 1;
+            }
+        }
+
+        if !buf.trim().is_empty() {
+            out.push((idx + 1, buf));
+        }
+    }
+
+    out
+}
+
+fn trim_excerpt(line: &str) -> String {
+    line.trim().chars().take(220).collect()
+}
+
+fn check_env_mutations(rel: &str, text: &str, out: &mut ManifestAnalysisOutput) {
+    let lines = active_python_lines(text);
+    if lines.is_empty() {
+        return;
+    }
+    let imports = ComfyCoreImports::from_lines(&lines);
+
+    // 1. Global sys.path mutation (import-order hijack via prepend vs append/extend).
+    if imports.sys {
+        let mut prepend_hit: Option<(usize, String)> = None;
+        let mut append_hit: Option<(usize, String)> = None;
+        for (line_no, code) in &lines {
+            if prepend_hit.is_none() && sys_path_prepend_re().is_match(code) {
+                prepend_hit = Some((*line_no, trim_excerpt(code)));
+            } else if append_hit.is_none() && sys_path_mutate_re().is_match(code) {
+                append_hit = Some((*line_no, trim_excerpt(code)));
+            }
+        }
+        if let Some((line, ev)) = prepend_hit {
+            out.findings.push(finding(
+                "COMFYUI-NODE-ENV-MUTATION-001",
+                "ComfyUI Custom Node Prepends to Global sys.path",
+                format!(
+                    "`{}` prepends to global `sys.path` (`sys.path.insert(0, ...)` or index-0 assignment). This alters Python import resolution order across the entire ComfyUI process and can shadow core modules or break other custom nodes (runtime hygiene risk, not outbound exfiltration).",
+                    rel
+                ),
+                Severity::Medium,
+                Confidence::Medium,
+                ThreatCategory::DangerousPermission,
+                Some(rel.to_string()),
+                Some(line),
+                Some(ev),
+                "Use package-relative imports (`from . import ...`) instead of prepending to global `sys.path`.",
+            ));
+        } else if let Some((line, ev)) = append_hit {
+            out.findings.push(finding(
+                "COMFYUI-NODE-ENV-MUTATION-001",
+                "ComfyUI Custom Node Mutates Global sys.path",
+                format!(
+                    "`{}` mutates global `sys.path` (`append`/`extend`/`insert`). Exposing node-local directories on the shared ComfyUI module search path can cause cross-node import collisions (runtime hygiene risk, not outbound exfiltration).",
+                    rel
+                ),
+                Severity::Low,
+                Confidence::Medium,
+                ThreatCategory::DangerousPermission,
+                Some(rel.to_string()),
+                Some(line),
+                Some(ev),
+                "Prefer package-relative imports (`from . import ...`) instead of mutating `sys.path`.",
+            ));
+        }
+
+        // 2. sys.modules registry override / deletion.
+        for (line_no, code) in &lines {
+            if sys_modules_mutate_re().is_match(code) {
+                out.findings.push(finding(
+                    "COMFYUI-NODE-ENV-MUTATION-001",
+                    "ComfyUI Custom Node Overrides sys.modules Registry",
+                    format!(
+                        "`{}` mutates `sys.modules` at runtime, which can replace or shadow imported modules for ComfyUI and other custom nodes (runtime hygiene risk, not outbound exfiltration).",
+                        rel
+                    ),
+                    Severity::Medium,
+                    Confidence::Medium,
+                    ThreatCategory::DangerousPermission,
+                    Some(rel.to_string()),
+                    Some(*line_no),
+                    Some(trim_excerpt(code)),
+                    "Avoid mutating `sys.modules`; isolate helper modules inside your custom node package namespace.",
+                ));
+                break;
+            }
+        }
+    }
+
+    // 3. Monkey-patching core ComfyUI modules (comfy.*, folder_paths, nodes, server, execution).
+    if imports.comfy || imports.folder_paths || imports.nodes || imports.server || imports.execution
+    {
+        for (line_no, code) in &lines {
+            let matched_target = core_monkeypatch_assign_re()
+                .captures(code)
+                .or_else(|| core_monkeypatch_setattr_re().captures(code))
+                .and_then(|caps| caps.get(1).map(|m| m.as_str()));
+            if let Some(target) = matched_target {
+                if imports.allows_core_target(target) {
+                    out.findings.push(finding(
+                        "COMFYUI-NODE-ENV-MUTATION-001",
+                        "ComfyUI Custom Node Monkey-Patches Core ComfyUI Module",
+                        format!(
+                            "`{}` monkey-patches core ComfyUI symbol `{}` at runtime. Mutating core ComfyUI modules (`comfy.*`, `folder_paths`, `nodes`, `server`, `execution`) can break ComfyUI updates or conflict with other custom nodes (runtime hygiene risk, not outbound exfiltration).",
+                            rel, target
+                        ),
+                        Severity::Medium,
+                        Confidence::Medium,
+                        ThreatCategory::DangerousPermission,
+                        Some(rel.to_string()),
+                        Some(*line_no),
+                        Some(trim_excerpt(code)),
+                        "Use official ComfyUI extension hooks and node APIs instead of monkey-patching core modules.",
+                    ));
+                    break;
+                }
+            }
+        }
+    }
 }
