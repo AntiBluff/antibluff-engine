@@ -1,4 +1,4 @@
-use antibluff_binary::ghidra::discover_ghidra_environment;
+use antibluff_binary::ghidra::{probe_ghidra_readiness, GhidraReadiness, MIN_SUPPORTED_JDK_MAJOR};
 use antibluff_fetch::FetchConfig;
 use antibluff_llm::agent::AgentConfig;
 use antibluff_llm::jev::JevConfig;
@@ -40,25 +40,9 @@ pub fn run_doctor(loaded_env_file: Option<&Path>) -> Result<()> {
         "  [OK] Tree-sitter AST    : JavaScript, TypeScript, Python, Ruby, Bash grammars active"
     );
 
-    match discover_ghidra_environment() {
-        Some(env) => {
-            println!(
-                "  [OK] Ghidra Headless    : {}",
-                env.analyze_headless_path.display()
-            );
-            println!(
-                "  [OK] Ghidra JAVA_HOME   : {}",
-                env.java_home
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "system default".to_string())
-            );
-        }
-        None => {
-            println!(
-                "  [WARN] Ghidra Headless  : Not found (set ANTIBLUFF_GHIDRA_HEADLESS or install via `brew install --cask ghidra`)"
-            );
-        }
+    let ghidra = probe_ghidra_readiness();
+    for line in format_ghidra_readiness_lines(&ghidra) {
+        println!("{line}");
     }
 
     let llm_cfg = LlmConfig::from_env_or_flags(false, None, None, None, None);
@@ -108,4 +92,120 @@ pub fn run_doctor(loaded_env_file: Option<&Path>) -> Result<()> {
     }
 
     Ok(())
+}
+
+pub(crate) fn format_ghidra_readiness_lines(readiness: &GhidraReadiness) -> Vec<String> {
+    let mut lines = Vec::with_capacity(4);
+    match &readiness.analyze_headless_path {
+        Some(path) => lines.push(format!("  [OK] Ghidra Headless    : {}", path.display())),
+        None => lines.push(
+            "  [WARN] Ghidra Headless  : Not found (set ANTIBLUFF_GHIDRA_HEADLESS or install via `brew install --cask ghidra`)"
+                .to_string(),
+        ),
+    }
+
+    match &readiness.java_home {
+        Some(home) => lines.push(format!("  [OK] Ghidra JAVA_HOME   : {}", home.display())),
+        None => lines.push("  [INFO] Ghidra JAVA_HOME : system default (PATH)".to_string()),
+    }
+
+    match (&readiness.jvm_version, &readiness.jvm_error) {
+        (Some(jvm), _) if jvm.major >= MIN_SUPPORTED_JDK_MAJOR => {
+            lines.push(format!(
+                "  [OK] Ghidra JVM Version : {} (JDK {})",
+                jvm.version, jvm.major
+            ));
+        }
+        (Some(jvm), _) => {
+            lines.push(format!(
+                "  [WARN] Ghidra JVM       : {} (JDK {} < required JDK {})",
+                jvm.version, jvm.major, MIN_SUPPORTED_JDK_MAJOR
+            ));
+        }
+        (None, Some(err)) => {
+            lines.push(format!("  [WARN] Ghidra JVM       : {err}"));
+        }
+        (None, None) => {
+            lines.push("  [WARN] Ghidra JVM       : Not detected".to_string());
+        }
+    }
+
+    if readiness.ready {
+        lines.push(
+            "  [OK] Stage-3 Ghidra     : Ready (headless binary decompilation available)"
+                .to_string(),
+        );
+    } else if readiness.analyze_headless_path.is_none() {
+        lines.push(
+            "  [INFO] Stage-3 Ghidra   : Unavailable (Goblin native triage still active; install Ghidra to enable decompilation)"
+                .to_string(),
+        );
+    } else {
+        lines.push(format!(
+            "  [WARN] Stage-3 Ghidra   : Not ready (requires JDK {}+ in JAVA_HOME or PATH)",
+            MIN_SUPPORTED_JDK_MAJOR
+        ));
+    }
+
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use antibluff_binary::ghidra::JvmVersionInfo;
+
+    #[test]
+    fn formats_ready_ghidra_diagnostics() {
+        let readiness = GhidraReadiness {
+            analyze_headless_path: Some(PathBuf::from("/opt/ghidra/support/analyzeHeadless")),
+            java_home: Some(PathBuf::from("/opt/openjdk@25/Home")),
+            java_binary: Some(PathBuf::from("/opt/openjdk@25/Home/bin/java")),
+            jvm_version: Some(JvmVersionInfo {
+                version: "25.0.1".into(),
+                major: 25,
+                raw_line: "openjdk version \"25.0.1\" 2025-10-21".into(),
+            }),
+            jvm_error: None,
+            ready: true,
+        };
+        let joined = format_ghidra_readiness_lines(&readiness).join("\n");
+        assert!(joined.contains("[OK] Ghidra Headless"));
+        assert!(joined.contains("/opt/ghidra/support/analyzeHeadless"));
+        assert!(joined.contains("[OK] Ghidra JAVA_HOME"));
+        assert!(joined.contains("25.0.1 (JDK 25)"));
+        assert!(joined.contains("[OK] Stage-3 Ghidra     : Ready"));
+    }
+
+    #[test]
+    fn formats_outdated_jdk_and_missing_ghidra_warnings() {
+        let outdated = GhidraReadiness {
+            analyze_headless_path: Some(PathBuf::from("/opt/ghidra/support/analyzeHeadless")),
+            java_home: None,
+            java_binary: Some(PathBuf::from("java")),
+            jvm_version: Some(JvmVersionInfo {
+                version: "1.8.0_421".into(),
+                major: 8,
+                raw_line: "java version \"1.8.0_421\"".into(),
+            }),
+            jvm_error: None,
+            ready: false,
+        };
+        let joined = format_ghidra_readiness_lines(&outdated).join("\n");
+        assert!(joined.contains("[WARN] Ghidra JVM"));
+        assert!(joined.contains("JDK 8 < required JDK 17"));
+        assert!(joined.contains("[WARN] Stage-3 Ghidra   : Not ready"));
+
+        let missing = GhidraReadiness {
+            analyze_headless_path: None,
+            java_home: None,
+            java_binary: Some(PathBuf::from("java")),
+            jvm_version: None,
+            jvm_error: Some("Failed to execute `java -version`: No such file".into()),
+            ready: false,
+        };
+        let missing_joined = format_ghidra_readiness_lines(&missing).join("\n");
+        assert!(missing_joined.contains("[WARN] Ghidra Headless  : Not found"));
+        assert!(missing_joined.contains("[INFO] Stage-3 Ghidra   : Unavailable"));
+    }
 }

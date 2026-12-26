@@ -87,3 +87,23 @@ fn exec_net_grades_require_shell_evidence_for_critical() {
     assert_eq!(findings[2].severity, Severity::High);
     assert_eq!(findings[3].severity, Severity::High);
 }
+
+#[test]
+fn parses_modern_and_legacy_jvm_version_outputs() {
+    let jdk25 = parse_jvm_version_output(
+        "openjdk version \"25.0.1\" 2025-10-21\nOpenJDK Runtime Environment Homebrew (build 25.0.1)\n",
+    )
+    .expect("should parse OpenJDK 25");
+    assert_eq!(jdk25.version, "25.0.1");
+    assert_eq!(jdk25.major, 25);
+
+    let jdk21 = parse_jvm_version_output("openjdk version \"21.0.5\" 2024-10-15 LTS").unwrap();
+    assert_eq!(jdk21.version, "21.0.5");
+    assert_eq!(jdk21.major, 21);
+
+    let jdk8 = parse_jvm_version_output("java version \"1.8.0_421\"\nJava(TM) SE Runtime").unwrap();
+    assert_eq!(jdk8.version, "1.8.0_421");
+    assert_eq!(jdk8.major, 8);
+
+    assert!(parse_jvm_version_output("no java version here").is_none());
+}
