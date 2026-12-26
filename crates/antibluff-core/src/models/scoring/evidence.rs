@@ -134,9 +134,9 @@ pub fn evidence_class(f: &Finding) -> EvidenceClass {
     if rid.starts_with("COMFYUI-") {
         return match rid {
             "COMFYUI-SECRET-LEAK-001" => EvidenceClass::CredentialExfiltration,
-            "COMFYUI-CUSTOM-NODE-RISK-001" | "COMFYUI-UNSAFE-DESER-001" => {
-                EvidenceClass::ManifestAnomaly
-            }
+            "COMFYUI-CUSTOM-NODE-RISK-001"
+            | "COMFYUI-UNSAFE-DESER-001"
+            | "COMFYUI-NODE-ENV-MUTATION-001" => EvidenceClass::ManifestAnomaly,
             _ => EvidenceClass::CodeExecution,
         };
     }

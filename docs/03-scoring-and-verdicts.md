@@ -43,7 +43,7 @@ $$\text{points} = \left\lfloor \frac{\text{severity\_weight} \times \text{confid
 | `CredentialExfiltration` | `AST-TAINT-EXFIL-001`, `AST-PARAM-EXFIL-001`, `YARA-CRED-001`, `YARA-EXFIL-001`, `COMFYUI-SECRET-LEAK-001` |
 | `CodeExecution` | `AST-TAINT-RCE-001`, `AST-DYNAMIC-IMPORT-001`, `AST-PROTOTYPE-POLLUTION-001`, `YARA-C2-001`, `YARA-PERSIST-001`, other `YARA-*`, `COMFYUI-PATH-TRAVERSAL-001`/`CODE-EXEC-NODE`/`REMOTE-URL`/`XSS-INJECTION`/`NODE-*`, and non-exfil/non-obfuscation/non-hook `AST-*`/`OMZ-*` (`AST-*`/`OMZ-*` with `CredentialExfiltration`, `BackdoorObfuscation`, or `AST-*` `InstallHookExecution` map to their respective classes) |
 | `BinaryCapability` | `BIN-*`, `GHIDRA-*`, and YARA hits inside native binaries |
-| `ManifestAnomaly` | Other `MANIFEST-*` rules, `COMFYUI-CUSTOM-NODE-RISK-001`, `COMFYUI-UNSAFE-DESER-001`, and LLM findings on manifest paths |
+| `ManifestAnomaly` | Other `MANIFEST-*` rules, `COMFYUI-CUSTOM-NODE-RISK-001`, `COMFYUI-UNSAFE-DESER-001`, `COMFYUI-NODE-ENV-MUTATION-001`, and LLM findings on manifest paths |
 | `ExtensionPermission` | `MANIFEST-EXT-*`, `MANIFEST-OBSIDIAN-*`, `MANIFEST-FIGMA-*` |
 | `LlmVerified` | `LlmSemanticAuditor` / `LLM-AUDIT-*` at `Confidence::High` on code (or non-overlapping) |
 | `Provenance` | `PROVENANCE-*` |
