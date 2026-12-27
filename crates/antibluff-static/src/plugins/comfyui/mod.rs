@@ -9,6 +9,7 @@ mod workflow_rules;
 pub use refs::{extract_comfyui_referenced_targets, ComfyReferencedKind, ComfyReferencedTarget};
 
 use crate::manifests::ManifestAnalysisOutput;
+use crate::plugins::helpers::{cap_file_findings, has_primary_delivery_files};
 use crate::StaticScanOutput;
 use antibluff_core::ExtractedArtifact;
 use serde_json::Value;
@@ -24,6 +25,7 @@ pub(crate) fn analyze_workflows_in_artifact(
     combined: &mut StaticScanOutput,
 ) {
     let mut out = ManifestAnalysisOutput::default();
+    let has_primary = has_primary_delivery_files(artifact);
     for f in &artifact.files {
         let lower = f.relative_path.to_ascii_lowercase();
         if lower.contains("/node_modules/")
@@ -34,6 +36,7 @@ pub(crate) fn analyze_workflows_in_artifact(
         {
             continue;
         }
+        let mut file_out = ManifestAnalysisOutput::default();
         if lower.ends_with(".json") && f.size_bytes > 0 && f.size_bytes <= MAX_WORKFLOW_JSON_BYTES {
             let Ok(text) = fs::read_to_string(&f.absolute_path) else {
                 continue;
@@ -46,7 +49,7 @@ pub(crate) fn analyze_workflows_in_artifact(
                 continue;
             };
             if let Some(wf) = parser::parse_workflow_json(&doc) {
-                workflow_rules::analyze_parsed_workflow(&f.relative_path, &wf, &mut out);
+                workflow_rules::analyze_parsed_workflow(&f.relative_path, &wf, &mut file_out);
             }
         } else if lower.ends_with(".png")
             && f.size_bytes > 8
@@ -70,11 +73,22 @@ pub(crate) fn analyze_workflows_in_artifact(
                 if let Ok(doc) = serde_json::from_str::<Value>(trimmed) {
                     if let Some(wf) = parser::parse_workflow_json(&doc) {
                         let vpath = format!("{}#{chunk_kind}", f.relative_path);
-                        workflow_rules::analyze_parsed_workflow(&vpath, &wf, &mut out);
+                        workflow_rules::analyze_parsed_workflow(&vpath, &wf, &mut file_out);
                         parsed_any = true;
                     }
                 }
             }
+        }
+        if !file_out.findings.is_empty() {
+            cap_file_findings(
+                &f.relative_path,
+                f.kind,
+                has_primary,
+                &mut file_out.findings,
+            );
+            out.findings.append(&mut file_out.findings);
+            out.suspicious_slices
+                .append(&mut file_out.suspicious_slices);
         }
     }
     combined.findings.append(&mut out.findings);

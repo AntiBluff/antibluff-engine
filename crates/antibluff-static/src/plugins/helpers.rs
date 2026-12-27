@@ -1,7 +1,8 @@
 //! Shared helper utilities for plugin ecosystem analyzers.
 
 use antibluff_core::{
-    ArtifactFile, Confidence, DetectionEngine, Finding, Severity, SuspiciousSlice, ThreatCategory,
+    classify_file_role, ArtifactFile, Confidence, DetectionEngine, ExtractedArtifact, FileKind,
+    FileRole, Finding, Severity, SuspiciousSlice, ThreatCategory,
 };
 use regex::Regex;
 use serde_json::Value;
@@ -124,4 +125,43 @@ pub(super) fn slice(
         end_line: end,
         code,
     }
+}
+
+/// Whether `artifact` contains primary deliverable code or active agent-facing configs outside
+/// non-delivery (`tests/`, `spec/`, `fixtures/`, `examples/`, `docs/`, tooling) paths.
+pub(super) fn has_primary_delivery_files(artifact: &ExtractedArtifact) -> bool {
+    artifact.files.iter().any(|f| {
+        let role = classify_file_role(&f.relative_path, f.kind, true);
+        if matches!(role, FileRole::RuntimeCode | FileRole::InstallHook) {
+            return true;
+        }
+        if role.is_non_delivery() {
+            return false;
+        }
+        let lower = f.relative_path.replace('\\', "/").to_ascii_lowercase();
+        let name = file_name(&lower);
+        lower.ends_with(".mdc")
+            || matches!(name, "skill.md" | "agent.md" | "claude.md")
+            || (lower.ends_with(".md")
+                && (lower.starts_with("rules/")
+                    || lower.contains("/rules/")
+                    || lower.starts_with("agents/")
+                    || lower.contains("/agents/")
+                    || lower.starts_with("commands/")
+                    || lower.contains("/commands/")))
+    })
+}
+
+/// Classify `file_path`'s role and cap any findings when the file is non-delivery.
+pub(super) fn cap_file_findings(
+    file_path: &str,
+    kind: FileKind,
+    has_primary: bool,
+    findings: &mut [Finding],
+) -> FileRole {
+    let role = classify_file_role(file_path, kind, has_primary);
+    if role.is_non_delivery() {
+        crate::ast_taint::cap_findings_for_non_delivery_role(findings, role);
+    }
+    role
 }

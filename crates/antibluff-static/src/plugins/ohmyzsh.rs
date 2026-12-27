@@ -3,6 +3,7 @@
 mod patterns;
 mod rules;
 
+use super::helpers::{cap_file_findings, has_primary_delivery_files};
 use super::read_text;
 use crate::manifests::ManifestAnalysisOutput;
 use antibluff_core::{ArtifactFile, ExtractedArtifact, FileKind, Finding};
@@ -61,13 +62,13 @@ pub(super) fn strip_sh_comments(text: &str) -> String {
 }
 
 pub(super) fn analyze_ohmyzsh(artifact: &ExtractedArtifact, out: &mut ManifestAnalysisOutput) {
+    let has_primary = has_primary_delivery_files(artifact);
     for file in artifact.files.iter().filter(|f| is_shell_like(f)) {
         let Some(raw_text) = read_text(file) else {
             continue;
         };
         let text = strip_sh_comments(&raw_text);
         let path = file.relative_path.as_str();
-        let role = antibluff_core::classify_file_role(path, file.kind, true);
         let mut file_findings: Vec<Finding> = Vec::new();
         let file_has_network = patterns::has_network(&text);
 
@@ -79,9 +80,7 @@ pub(super) fn analyze_ohmyzsh(artifact: &ExtractedArtifact, out: &mut ManifestAn
             rules::check_history_read(path, &text, &mut file_findings, out);
         }
 
-        if role.is_non_delivery() {
-            crate::ast_taint::cap_findings_for_non_delivery_role(&mut file_findings, role);
-        }
+        cap_file_findings(path, file.kind, has_primary, &mut file_findings);
         out.findings.append(&mut file_findings);
     }
 }

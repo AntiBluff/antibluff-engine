@@ -168,7 +168,9 @@ pub fn cap_findings_for_non_delivery_role(findings: &mut [Finding], role: FileRo
             f.confidence = Confidence::Medium;
             changed = true;
         }
-        if changed {
+        if (changed || (f.severity >= Severity::Medium && f.confidence >= Confidence::Medium))
+            && !f.description.contains(ROLE_CAPPED_MARK)
+        {
             f.description.push_str(&format!(
                 "\n\n{} {:?}, which is not executed by package consumers.]",
                 ROLE_CAPPED_MARK, role

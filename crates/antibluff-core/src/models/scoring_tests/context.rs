@@ -86,6 +86,34 @@ fn file_roles_follow_generic_conventions() {
     );
     assert!(DevOrReleaseTooling.is_non_delivery());
     assert!(!InstallHook.is_non_delivery());
+    // Spec, fixtures, and Lua/Shell test files
+    assert_eq!(
+        classify_file_role("spec/init_spec.lua", FileKind::Lua, true),
+        TestOrFixture
+    );
+    assert_eq!(
+        classify_file_role("fixtures/sample.py", FileKind::Python, true),
+        TestOrFixture
+    );
+    assert_eq!(
+        classify_file_role("plugin_test.zsh", FileKind::Shell, true),
+        TestOrFixture
+    );
+    // Agent-facing configs stay full grade outside doc/test dirs, but cap under test/doc dirs
+    assert!(
+        !classify_file_role("agents/assistant.md", FileKind::TextOrConfig, true).is_non_delivery()
+    );
+    assert!(
+        !classify_file_role("commands/deploy.md", FileKind::TextOrConfig, true).is_non_delivery()
+    );
+    assert_eq!(
+        classify_file_role("tests/agents/assistant.md", FileKind::TextOrConfig, true),
+        TestOrFixture
+    );
+    assert_eq!(
+        classify_file_role("docs/commands/deploy.md", FileKind::TextOrConfig, true),
+        DocumentationOrExample
+    );
 }
 
 #[test]

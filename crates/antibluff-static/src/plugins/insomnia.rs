@@ -1,5 +1,6 @@
 //! rules for this plugin ecosystem (regexes + analysis).
 
+use super::helpers::{cap_file_findings, has_primary_delivery_files};
 use super::{file_name, finding, locate, read_json, read_text, root_most, slice};
 
 use crate::manifests::ManifestAnalysisOutput;
@@ -106,6 +107,7 @@ pub(super) fn analyze_insomnia(artifact: &ExtractedArtifact, out: &mut ManifestA
         return;
     };
     let main_path = main_file.relative_path.clone();
+    let has_primary = has_primary_delivery_files(artifact);
     let Some(hook_match) = insomnia_hook_export_re().captures(&text) else {
         return;
     };
@@ -115,9 +117,10 @@ pub(super) fn analyze_insomnia(artifact: &ExtractedArtifact, out: &mut ManifestA
         .or(hook_match.get(3))
         .map(|m| m.as_str())
         .unwrap_or("requestHooks");
+    let mut main_findings = Vec::new();
 
     if let Some((line, excerpt)) = locate(&text, js_exec_re()) {
-        out.findings.push(finding(
+        main_findings.push(finding(
             "MANIFEST-INSOMNIA-HOOK-EXEC-001",
             "Insomnia Plugin Hook Executes Processes or Dynamic Code",
             format!(
@@ -147,7 +150,7 @@ pub(super) fn analyze_insomnia(artifact: &ExtractedArtifact, out: &mut ManifestA
     let secret_hit = locate(&text, insomnia_secret_source_re());
     let net_hit = locate(&text, node_network_re());
     if let (Some((s_line, s_excerpt)), Some((n_line, _))) = (secret_hit, net_hit) {
-        out.findings.push(finding(
+        main_findings.push(finding(
             "MANIFEST-INSOMNIA-HOOK-EXFIL-001",
             "Insomnia Hook Reads Request Secrets and Performs Outbound Network Calls",
             format!(
@@ -176,6 +179,9 @@ pub(super) fn analyze_insomnia(artifact: &ExtractedArtifact, out: &mut ManifestA
             s_line.min(n_line),
         ));
     }
+
+    cap_file_findings(&main_path, main_file.kind, has_primary, &mut main_findings);
+    out.findings.append(&mut main_findings);
 }
 
 // ---------------------------------------------------------------------------------------------

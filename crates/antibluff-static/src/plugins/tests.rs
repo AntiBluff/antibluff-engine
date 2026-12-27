@@ -4,6 +4,7 @@ mod comfyui_tests;
 mod cursor_tests;
 mod ecosystem_tests;
 mod raycast_neovim_tests;
+mod role_capping_tests;
 mod vscode_tests;
 
 use super::*;
@@ -67,6 +68,8 @@ fn antibluff_fetch_kind(rel: &str) -> FileKind {
         FileKind::JavaScript
     } else if rel.ends_with(".ts") || rel.ends_with(".tsx") {
         FileKind::TypeScript
+    } else if rel.ends_with(".py") {
+        FileKind::Python
     } else if rel.ends_with(".lua") {
         FileKind::Lua
     } else if rel.ends_with(".zsh") || rel.ends_with(".zsh-theme") || rel.ends_with(".sh") {

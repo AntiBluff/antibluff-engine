@@ -1,7 +1,9 @@
 //! ComfyUI custom node pack Python checks (install.py, PromptServer route traversal, unsafe torch.load).
 
 use crate::manifests::ManifestAnalysisOutput;
-use crate::plugins::helpers::{file_name, finding, locate, read_text};
+use crate::plugins::helpers::{
+    cap_file_findings, file_name, finding, has_primary_delivery_files, locate, read_text,
+};
 use antibluff_core::{Confidence, ExtractedArtifact, FileKind, Severity, ThreatCategory};
 use regex::Regex;
 use std::sync::OnceLock;
@@ -43,10 +45,7 @@ re!(
     path_containment_re,
     r#"(?:os\.path\.realpath|os\.path\.abspath|os\.path\.commonpath|is_relative_to|\.resolve\s*\(|secure_filename|_safe_name|safe_name|sanitize_filename|is_safe_path)"#
 );
-re!(
-    torch_load_call_re,
-    r#"torch\.load\s*\("#
-);
+re!(torch_load_call_re, r#"torch\.load\s*\("#);
 re!(
     pickle_load_re,
     r#"(?:pickle|cPickle|dill|marshal)\.loads?\s*\("#
@@ -74,15 +73,11 @@ pub(super) fn analyze_custom_node_pack(
     artifact: &ExtractedArtifact,
     out: &mut ManifestAnalysisOutput,
 ) {
+    let has_primary = has_primary_delivery_files(artifact);
     for f in &artifact.files {
         let rel = f.relative_path.as_str();
         let lower = rel.to_ascii_lowercase();
-        if lower.contains("/tests/")
-            || lower.starts_with("tests/")
-            || lower.contains("/test/")
-            || lower.starts_with("test/")
-            || lower.contains("/sources/")
-        {
+        if lower.contains("/sources/") || lower.starts_with("sources/") {
             continue;
         }
         if f.kind != FileKind::Python && !lower.ends_with(".py") {
@@ -92,11 +87,12 @@ pub(super) fn analyze_custom_node_pack(
             continue;
         };
 
+        let mut file_out = ManifestAnalysisOutput::default();
         let fname = file_name(&lower);
         if fname == "install.py" {
-            check_install_py(rel, &text, out);
+            check_install_py(rel, &text, &mut file_out);
         } else if let Some((line, ev)) = locate(&text, pip_subprocess_re()) {
-            out.findings.push(finding(
+            file_out.findings.push(finding(
                 "COMFYUI-NODE-INSTALLER-001",
                 "ComfyUI Custom Node Runs Runtime `pip install` via Subprocess",
                 format!(
@@ -113,8 +109,13 @@ pub(super) fn analyze_custom_node_pack(
             ));
         }
 
-        check_route_traversal(rel, &text, out);
-        check_unsafe_torch_load(rel, &text, out);
+        check_route_traversal(rel, &text, &mut file_out);
+        check_unsafe_torch_load(rel, &text, &mut file_out);
+
+        cap_file_findings(rel, f.kind, has_primary, &mut file_out.findings);
+        out.findings.append(&mut file_out.findings);
+        out.suspicious_slices
+            .append(&mut file_out.suspicious_slices);
     }
 }
 
@@ -123,7 +124,10 @@ fn check_install_py(rel: &str, text: &str, out: &mut ManifestAnalysisOutput) {
         return;
     };
     let has_net = install_net_re().is_match(text);
-    let is_pip_only = pip_subprocess_re().is_match(text) && !has_net && !text.contains("eval(") && !text.contains("exec(");
+    let is_pip_only = pip_subprocess_re().is_match(text)
+        && !has_net
+        && !text.contains("eval(")
+        && !text.contains("exec(");
     let (sev, conf, desc) = if is_pip_only {
         (
             Severity::Medium,
@@ -140,7 +144,10 @@ fn check_install_py(rel: &str, text: &str, out: &mut ManifestAnalysisOutput) {
         (
             Severity::Medium,
             Confidence::High,
-            format!("`{}` executes commands or dynamic code during custom node installation.", rel),
+            format!(
+                "`{}` executes commands or dynamic code during custom node installation.",
+                rel
+            ),
         )
     };
     out.findings.push(finding(

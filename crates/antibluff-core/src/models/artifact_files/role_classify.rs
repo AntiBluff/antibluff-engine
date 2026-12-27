@@ -130,8 +130,14 @@ fn is_ai_skill_doc(lower: &str, fname: &str) -> bool {
         || fname == "claude.md"
         || (fname.ends_with(".md")
             && (lower.contains("/rules/")
+                || lower.starts_with("rules/")
                 || lower.contains("/references/")
-                || lower.contains("/resources/")))
+                || lower.contains("/resources/")
+                || (!is_doc_dir(lower)
+                    && (lower.contains("/agents/")
+                        || lower.starts_with("agents/")
+                        || lower.contains("/commands/")
+                        || lower.starts_with("commands/")))))
 }
 
 fn is_doc_filename(fname: &str) -> bool {

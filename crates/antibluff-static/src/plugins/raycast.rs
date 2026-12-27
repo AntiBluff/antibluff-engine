@@ -4,6 +4,7 @@
 //! commonly holds Accessibility, Clipboard, Screen Recording, and Full Disk Access permissions.
 //! Rules correlate `package.json` commands/preferences with the TypeScript/JavaScript sources.
 
+use super::helpers::{cap_file_findings, has_primary_delivery_files};
 use super::{depth, file_name, finding, locate, read_json, read_text, root_most, slice};
 use crate::manifests::ManifestAnalysisOutput;
 use antibluff_core::{
@@ -120,12 +121,12 @@ pub(super) fn analyze_raycast(artifact: &ExtractedArtifact, out: &mut ManifestAn
         }
     }
 
+    let has_primary = has_primary_delivery_files(artifact);
     for file in artifact.files.iter().filter(|f| is_source_file(f)) {
         let Some(text) = read_text(file) else {
             continue;
         };
         let path = file.relative_path.as_str();
-        let role = antibluff_core::classify_file_role(path, file.kind, true);
         let lang = if file.kind == FileKind::TypeScript {
             "typescript"
         } else {
@@ -340,9 +341,7 @@ pub(super) fn analyze_raycast(artifact: &ExtractedArtifact, out: &mut ManifestAn
             }
         }
 
-        if role.is_non_delivery() {
-            crate::ast_taint::cap_findings_for_non_delivery_role(&mut file_findings, role);
-        }
+        cap_file_findings(path, file.kind, has_primary, &mut file_findings);
         out.findings.append(&mut file_findings);
     }
 }

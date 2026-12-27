@@ -1,5 +1,6 @@
 //! rules for this plugin ecosystem (regexes + analysis).
 
+use super::helpers::{cap_file_findings, has_primary_delivery_files};
 use super::{finding, locate, read_json, read_text, root_most, slice};
 
 use crate::manifests::ManifestAnalysisOutput;
@@ -99,6 +100,8 @@ pub(super) fn analyze_obsidian(artifact: &ExtractedArtifact, out: &mut ManifestA
         return;
     };
     let main_path = main_file.relative_path.clone();
+    let has_primary = has_primary_delivery_files(artifact);
+    let mut main_findings = Vec::new();
 
     // Node / Electron access from the plugin bundle.
     if let Some((line, excerpt)) = locate(&main_text, node_high_risk_require_re()) {
@@ -107,7 +110,7 @@ pub(super) fn analyze_obsidian(artifact: &ExtractedArtifact, out: &mut ManifestA
             .and_then(|c| c.get(1).or(c.get(2)))
             .map(|m| m.as_str().to_string())
             .unwrap_or_default();
-        out.findings.push(finding(
+        main_findings.push(finding(
             "MANIFEST-OBSIDIAN-DESKTOP-NODE-001",
             "Obsidian Plugin Spawns Processes or Opens Raw Sockets",
             format!(
@@ -139,7 +142,7 @@ pub(super) fn analyze_obsidian(artifact: &ExtractedArtifact, out: &mut ManifestA
             .and_then(|c| c.get(1).or(c.get(2)))
             .map(|m| m.as_str().to_string())
             .unwrap_or_default();
-        out.findings.push(finding(
+        main_findings.push(finding(
             "MANIFEST-OBSIDIAN-DESKTOP-NODE-001",
             "Obsidian Plugin Uses Node/Electron APIs Outside the Vault",
             format!(
@@ -158,7 +161,7 @@ pub(super) fn analyze_obsidian(artifact: &ExtractedArtifact, out: &mut ManifestA
 
     // Remote code loading.
     if let Some((line, excerpt)) = locate(&main_text, remote_eval_re()) {
-        out.findings.push(finding(
+        main_findings.push(finding(
             "MANIFEST-OBSIDIAN-REMOTE-MAIN-001",
             "Obsidian Plugin Evaluates Remotely Fetched Code",
             "`main.js` fetches content over the network and passes it to `eval` / `new Function`, injects a remote `<script>`, or dynamically imports an `https://` URL. The plugin's behaviour is therefore controlled by a server, not by the reviewed release.".to_string(),
@@ -181,6 +184,9 @@ pub(super) fn analyze_obsidian(artifact: &ExtractedArtifact, out: &mut ManifestA
             line,
         ));
     }
+
+    cap_file_findings(&main_path, main_file.kind, has_primary, &mut main_findings);
+    out.findings.append(&mut main_findings);
 }
 
 // ---------------------------------------------------------------------------------------------

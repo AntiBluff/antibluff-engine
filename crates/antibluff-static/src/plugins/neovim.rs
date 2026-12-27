@@ -5,6 +5,7 @@
 //! Files under `plugin/`, `after/plugin/`, `ftdetect/`, and `.nvim.lua` are auto-sourced at
 //! startup without explicit user invocation.
 
+use super::helpers::{cap_file_findings, has_primary_delivery_files};
 use super::{file_name, finding, locate, read_text, slice};
 use crate::manifests::ManifestAnalysisOutput;
 use antibluff_core::{
@@ -97,6 +98,7 @@ fn strip_lua_or_vim_comments(text: &str, is_vim: bool) -> String {
 }
 
 pub(super) fn analyze_neovim(artifact: &ExtractedArtifact, out: &mut ManifestAnalysisOutput) {
+    let has_primary = has_primary_delivery_files(artifact);
     for file in &artifact.files {
         let lua_or_vim = is_lua_or_vim(file);
         let build_hook = is_build_hook_file(file);
@@ -120,7 +122,6 @@ pub(super) fn analyze_neovim(artifact: &ExtractedArtifact, out: &mut ManifestAna
         } else {
             "shell"
         };
-        let role = antibluff_core::classify_file_role(path, file.kind, true);
         let mut file_findings = Vec::new();
 
         // 1. Download-and-execute or dynamic loadstring of fetched content
@@ -294,9 +295,7 @@ pub(super) fn analyze_neovim(artifact: &ExtractedArtifact, out: &mut ManifestAna
             }
         }
 
-        if role.is_non_delivery() {
-            crate::ast_taint::cap_findings_for_non_delivery_role(&mut file_findings, role);
-        }
+        cap_file_findings(path, file.kind, has_primary, &mut file_findings);
         out.findings.append(&mut file_findings);
     }
 }

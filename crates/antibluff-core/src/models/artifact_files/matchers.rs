@@ -83,6 +83,12 @@ pub(super) fn is_test_filename(fname: &str) -> bool {
         || fname.ends_with("_test.py")
         || fname.ends_with("_test.js")
         || fname.ends_with("_test.ts")
+        || fname.ends_with("_test.lua")
+        || fname.ends_with("_spec.lua")
+        || fname.ends_with("_spec.js")
+        || fname.ends_with("_spec.ts")
+        || fname.ends_with("_test.sh")
+        || fname.ends_with("_test.zsh")
         || fname.contains(".test.")
         || fname.contains(".spec.")
         || matches!(
@@ -107,6 +113,8 @@ pub(super) fn is_test_dir(lower: &str) -> bool {
     lower.contains("/test/")
         || lower.contains("/tests/")
         || lower.contains("/__tests__/")
+        || lower.contains("/spec/")
+        || lower.contains("/specs/")
         || lower.contains("/testing/")
         || lower.contains("/test_cases/")
         || lower.contains("/test-utils/")
@@ -119,7 +127,14 @@ pub(super) fn is_test_dir(lower: &str) -> bool {
         || lower.starts_with("test/")
         || lower.starts_with("tests/")
         || lower.starts_with("__tests__/")
+        || lower.starts_with("spec/")
+        || lower.starts_with("specs/")
+        || lower.starts_with("testing/")
+        || lower.starts_with("test_cases/")
+        || lower.starts_with("test-utils/")
+        || lower.starts_with("testutils/")
         || lower.starts_with("testframework/")
+        || lower.starts_with("fixtures/")
 }
 
 pub(super) fn is_vendored_path(lower: &str) -> bool {

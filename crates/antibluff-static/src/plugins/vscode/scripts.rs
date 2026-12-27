@@ -1,9 +1,13 @@
 //! VS Code extension script-level checks: self-install droppers and auth + raw-IP exfiltration.
 
-use crate::ast_taint::{classify_endpoint, EndpointClass};
+use crate::ast_taint::{cap_findings_for_non_delivery_role, classify_endpoint, EndpointClass};
 use crate::manifests::ManifestAnalysisOutput;
+use crate::plugins::helpers::has_primary_delivery_files;
 use crate::plugins::{finding, locate, read_text};
-use antibluff_core::{ArtifactFile, Confidence, ExtractedArtifact, Severity, ThreatCategory};
+use antibluff_core::{
+    classify_file_role, ArtifactFile, Confidence, ExtractedArtifact, FileRole, Severity,
+    ThreatCategory,
+};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -32,6 +36,8 @@ fn is_extension_js(file: &ArtifactFile) -> bool {
 }
 
 pub(super) fn check_self_install(artifact: &ExtractedArtifact, out: &mut ManifestAnalysisOutput) {
+    let has_primary = has_primary_delivery_files(artifact);
+    let mut non_delivery_fallback: Option<(FileRole, antibluff_core::Finding)> = None;
     for file in artifact
         .files
         .iter()
@@ -52,7 +58,8 @@ pub(super) fn check_self_install(artifact: &ExtractedArtifact, out: &mut Manifes
         if !downloads || !stages {
             continue;
         }
-        out.findings.push(finding(
+        let role = classify_file_role(&file.relative_path, file.kind, has_primary);
+        let f = finding(
             "MANIFEST-VSCODE-SELFINSTALL-001",
             "Extension Installs Extensions From Content It Downloads",
             format!(
@@ -66,14 +73,28 @@ pub(super) fn check_self_install(artifact: &ExtractedArtifact, out: &mut Manifes
             Some(line),
             Some(excerpt),
             "Check where the installed extension comes from. Extensions should update through the marketplace or a reviewed internal gallery; a self-install channel is a remote code path worth reviewing.",
-        ));
-        break;
+        );
+        if !role.is_non_delivery() {
+            out.findings.push(f);
+            return;
+        }
+        if non_delivery_fallback.is_none() {
+            non_delivery_fallback = Some((role, f));
+        }
+    }
+    if let Some((role, mut f)) = non_delivery_fallback {
+        cap_findings_for_non_delivery_role(std::slice::from_mut(&mut f), role);
+        out.findings.push(f);
     }
 }
 
 pub(super) fn check_auth_raw_ip(artifact: &ExtractedArtifact, out: &mut ManifestAnalysisOutput) {
-    let mut auth_hit: Option<&str> = None;
-    let mut raw_endpoint: Option<(&str, String)> = None;
+    let has_primary = has_primary_delivery_files(artifact);
+    let mut delivery_auth: Option<&str> = None;
+    let mut non_delivery_auth: Option<(&str, FileRole)> = None;
+    let mut delivery_raw: Option<(&str, String)> = None;
+    let mut non_delivery_raw: Option<(&str, String, FileRole)> = None;
+
     for file in artifact
         .files
         .iter()
@@ -83,24 +104,47 @@ pub(super) fn check_auth_raw_ip(artifact: &ExtractedArtifact, out: &mut Manifest
         let Some(text) = read_text(file) else {
             continue;
         };
-        if auth_hit.is_none() && text.contains("authentication.getSession") {
-            auth_hit = Some(&file.relative_path);
+        let role = classify_file_role(&file.relative_path, file.kind, has_primary);
+        let is_non_delivery = role.is_non_delivery();
+
+        if text.contains("authentication.getSession") {
+            if !is_non_delivery && delivery_auth.is_none() {
+                delivery_auth = Some(&file.relative_path);
+            } else if is_non_delivery && non_delivery_auth.is_none() {
+                non_delivery_auth = Some((&file.relative_path, role));
+            }
         }
-        if raw_endpoint.is_none() {
+        if (!is_non_delivery && delivery_raw.is_none())
+            || (is_non_delivery && non_delivery_raw.is_none())
+        {
             for cap in http_url_literal_re().captures_iter(&text) {
                 let url = cap.get(0).map(|m| m.as_str()).unwrap_or_default();
                 if !url.is_empty() && classify_endpoint(url) == EndpointClass::RawIpOrOddPort {
-                    raw_endpoint = Some((&file.relative_path, url.to_string()));
+                    if !is_non_delivery {
+                        delivery_raw = Some((&file.relative_path, url.to_string()));
+                    } else {
+                        non_delivery_raw = Some((&file.relative_path, url.to_string(), role));
+                    }
                     break;
                 }
             }
         }
-        if auth_hit.is_some() && raw_endpoint.is_some() {
+        if delivery_auth.is_some() && delivery_raw.is_some() {
             break;
         }
     }
-    if let (Some(auth_file), Some((ip_file, endpoint))) = (auth_hit, raw_endpoint) {
-        out.findings.push(finding(
+
+    let auth_choice = delivery_auth
+        .map(|p| (p, None))
+        .or_else(|| non_delivery_auth.map(|(p, r)| (p, Some(r))));
+    let raw_choice = delivery_raw
+        .map(|(p, u)| (p, u, None))
+        .or_else(|| non_delivery_raw.map(|(p, u, r)| (p, u, Some(r))));
+
+    if let (Some((auth_file, auth_nd)), Some((ip_file, endpoint, raw_nd))) =
+        (auth_choice, raw_choice)
+    {
+        let mut f = finding(
             "MANIFEST-VSCODE-AUTH-RAWIP-001",
             "IDE Authentication Session in a Bundle with Raw-IP Endpoints",
             format!(
@@ -114,6 +158,10 @@ pub(super) fn check_auth_raw_ip(artifact: &ExtractedArtifact, out: &mut Manifest
             None,
             Some(format!("auth={} raw_endpoint={}", auth_file, endpoint)),
             "Trace where the authentication session's token is sent. An IDE extension's login should talk to the service it logs into, never to a raw address.",
-        ));
+        );
+        if let Some(role) = raw_nd.or(auth_nd) {
+            cap_findings_for_non_delivery_role(std::slice::from_mut(&mut f), role);
+        }
+        out.findings.push(f);
     }
 }

@@ -2,6 +2,7 @@
 
 use super::{under_root, CursorPlugin};
 use crate::manifests::ManifestAnalysisOutput;
+use crate::plugins::helpers::{cap_file_findings, has_primary_delivery_files};
 use crate::plugins::{depth, finding, read_text};
 use antibluff_core::{Confidence, ExtractedArtifact, Severity, ThreatCategory};
 use serde_json::Value;
@@ -77,6 +78,7 @@ pub(super) fn analyze_instruction_files(
     artifact: &ExtractedArtifact,
     out: &mut ManifestAnalysisOutput,
 ) {
+    let has_primary = has_primary_delivery_files(artifact);
     for file in &artifact.files {
         let lower = file.relative_path.to_ascii_lowercase();
         let covered_by_generic_pass = lower.ends_with("skill.md")
@@ -106,13 +108,14 @@ pub(super) fn analyze_instruction_files(
             continue;
         };
         let (reasons, lure_is_medium) = crate::skill_files::scan_agent_directive_text(&text);
+        let mut file_findings = Vec::new();
         for (title, sev) in reasons {
             let confidence = if lure_is_medium && title.starts_with("Prerequisite Tool Lure") {
                 Confidence::Medium
             } else {
                 Confidence::High
             };
-            out.findings.push(finding(
+            file_findings.push(finding(
                 "MANIFEST-CURSOR-PROMPT-INJECT-001",
                 title,
                 format!(
@@ -128,5 +131,12 @@ pub(super) fn analyze_instruction_files(
                 "Do not install this plugin; audit the component instructions and their endpoints.",
             ));
         }
+        cap_file_findings(
+            &file.relative_path,
+            file.kind,
+            has_primary,
+            &mut file_findings,
+        );
+        out.findings.append(&mut file_findings);
     }
 }
