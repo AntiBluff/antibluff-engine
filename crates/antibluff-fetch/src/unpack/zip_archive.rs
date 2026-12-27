@@ -24,14 +24,43 @@ pub fn safe_unpack_zip_with_candidates(
     dest_dir: &Path,
     candidate_passwords: &[String],
 ) -> Result<(bool, Option<String>)> {
-    fs::create_dir_all(dest_dir)?;
+    safe_unpack_zip_with_candidates_and_limit(
+        data,
+        dest_dir,
+        candidate_passwords,
+        crate::max_archive_files(),
+    )
+}
+
+/// Safely unpack a `.zip` payload into `dest_dir` with an explicit entry-count ceiling (`max_files`).
+/// Returns `(was_encrypted, matched_password)`.
+pub fn safe_unpack_zip_with_candidates_and_limit(
+    data: &[u8],
+    dest_dir: &Path,
+    candidate_passwords: &[String],
+    max_files: usize,
+) -> Result<(bool, Option<String>)> {
     let reader = Cursor::new(data);
     let mut archive = zip::ZipArchive::new(reader).context("Invalid ZIP payload")?;
+    if archive.len() > max_files {
+        anyhow::bail!(
+            "ZIP archive exceeded maximum entry count quota ({} > {} entries)",
+            archive.len(),
+            max_files
+        );
+    }
+    fs::create_dir_all(dest_dir)?;
     let mut total_bytes: u64 = 0;
     let mut was_encrypted = false;
     let mut matched_password: Option<String> = None;
 
     for idx in 0..archive.len() {
+        if idx >= max_files {
+            anyhow::bail!(
+                "ZIP archive exceeded maximum entry count quota ({} entries)",
+                max_files
+            );
+        }
         let is_encrypted = {
             let raw_file = archive.by_index_raw(idx)?;
             raw_file.encrypted()
@@ -176,4 +205,88 @@ fn extract_plain_entry<R: Read + std::io::Seek>(
         *total_bytes = total_bytes.saturating_add(copied);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
+    fn build_zip(entries: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut buf);
+            let opts = SimpleFileOptions::default();
+            for (name, content) in entries {
+                match content {
+                    Some(bytes) => {
+                        writer.start_file(*name, opts).unwrap();
+                        writer.write_all(bytes).unwrap();
+                    }
+                    None => {
+                        writer.add_directory(*name, opts).unwrap();
+                    }
+                }
+            }
+            writer.finish().unwrap();
+        }
+        buf.into_inner()
+    }
+
+    #[test]
+    fn zip_within_entry_limit_unpacks_cleanly() {
+        let data = build_zip(&[
+            ("pkg/index.js", Some(b"module.exports = 1;\n")),
+            ("pkg/package.json", Some(b"{\"name\":\"demo\"}")),
+        ]);
+        let temp = tempfile::tempdir().unwrap();
+        let dest = temp.path().join("out");
+
+        let (encrypted, pw) =
+            safe_unpack_zip_with_candidates_and_limit(&data, &dest, &[], 5).unwrap();
+        assert!(!encrypted);
+        assert!(pw.is_none());
+        assert!(dest.join("pkg/index.js").is_file());
+        assert!(dest.join("pkg/package.json").is_file());
+    }
+
+    #[test]
+    fn zip_exceeding_entry_limit_is_rejected_before_writing_files() {
+        let names: Vec<String> = (0..15).map(|i| format!("empty_{i:03}.txt")).collect();
+        let entries: Vec<(&str, Option<&[u8]>)> =
+            names.iter().map(|n| (n.as_str(), Some(&[][..]))).collect();
+        let data = build_zip(&entries);
+
+        let temp = tempfile::tempdir().unwrap();
+        let dest = temp.path().join("out");
+        let err = safe_unpack_zip_with_candidates_and_limit(&data, &dest, &[], 10).unwrap_err();
+
+        assert!(
+            err.to_string().contains("maximum entry count quota"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            !dest.exists(),
+            "dest_dir should not be populated when ZIP central directory exceeds max_files"
+        );
+    }
+
+    #[test]
+    fn zip_empty_directory_bomb_is_rejected() {
+        let names: Vec<String> = (0..12).map(|i| format!("dir_{i:03}/")).collect();
+        let entries: Vec<(&str, Option<&[u8]>)> =
+            names.iter().map(|n| (n.as_str(), None)).collect();
+        let data = build_zip(&entries);
+
+        let temp = tempfile::tempdir().unwrap();
+        let dest = temp.path().join("out");
+        let err = safe_unpack_zip_with_candidates_and_limit(&data, &dest, &[], 10).unwrap_err();
+
+        assert!(
+            err.to_string().contains("maximum entry count quota"),
+            "unexpected error: {err}"
+        );
+        assert!(!dest.exists());
+    }
 }

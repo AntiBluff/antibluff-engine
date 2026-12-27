@@ -201,11 +201,43 @@ pub fn unpack_nested_archives(root_dir: &Path, max_depth: usize) -> Result<Vec<S
                                 bytes.len(),
                                 err_str
                             ));
+                        } else if err_str.contains("exceeded maximum") {
+                            tracing::warn!(
+                                "Skipping nested ZIP archive '{}' due to safety quota: {}",
+                                rel_display,
+                                err_str
+                            );
+                            anomalies.push(format!(
+                                "Inner archive '{}' ({} bytes) exceeded unpacking safety quota ({})",
+                                rel_display,
+                                bytes.len(),
+                                err_str
+                            ));
                         }
                     }
                 }
-            } else if safe_unpack_tar_gz(&bytes, &unpack_target).is_ok() {
-                let _ = fs::remove_file(&arch_path);
+            } else {
+                match safe_unpack_tar_gz(&bytes, &unpack_target) {
+                    Ok(()) => {
+                        let _ = fs::remove_file(&arch_path);
+                    }
+                    Err(e) => {
+                        let err_str = e.to_string();
+                        if err_str.contains("exceeded maximum") {
+                            tracing::warn!(
+                                "Skipping nested tar.gz archive '{}' due to safety quota: {}",
+                                rel_display,
+                                err_str
+                            );
+                            anomalies.push(format!(
+                                "Inner archive '{}' ({} bytes) exceeded unpacking safety quota ({})",
+                                rel_display,
+                                bytes.len(),
+                                err_str
+                            ));
+                        }
+                    }
+                }
             }
         }
     }
