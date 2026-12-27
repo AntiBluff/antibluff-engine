@@ -339,3 +339,220 @@ async fn hybrid_mode_gates_low_broad_escalation_to_single_shot_llm() {
     assert_eq!(agent_hits.load(Ordering::SeqCst), 0);
     assert_eq!(generative_hits.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn proactive_token_density_sizing_avoids_http_400_on_dense_minified_js() {
+    let temp = tempfile::tempdir().unwrap();
+    let package = temp.path().join("package");
+    // ~1,970 chars of dense minified JS (fits under JEV_PART_CHARS=2000, but exceeds a
+    // 2048-token window once SystemOne overhead is added). Place MOCK_EXFIL near the end.
+    let dense_body = format!(
+        "const https=require('https');{}/*MOCK_EXFIL*/module.exports=(u)=>https.get(u);",
+        "a=b[c](d,e),f=g?h(0x1f,0x2a):i[j](\"x\\ny\");".repeat(45)
+    );
+    assert!(dense_body.len() <= 2000);
+    write_package(
+        &package,
+        &[
+            (
+                "package.json",
+                r#"{"name":"dense-minified","version":"1.0.0","main":"index.js"}"#,
+            ),
+            ("index.js", &dense_body),
+        ],
+    );
+
+    let oversized_400_hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = oversized_400_hits.clone();
+    let (jev_url, jev_hits) = serve(move |request| {
+        let code = request["state"]["code"].as_str().unwrap_or_default();
+        let est = antibluff_llm::jev::questions::estimate_token_count(code);
+        if est > 1500 {
+            counter.fetch_add(1, Ordering::SeqCst);
+            return (
+                400,
+                serde_json::json!({
+                    "error": format!("prompt 0 has {} tokens; expected 1-2048", est + 550)
+                }),
+            );
+        }
+        jev_answers(request)
+    })
+    .await;
+
+    let cfg = antibluff_llm::jev::JevConfig::from_settings(
+        true,
+        &jev_url,
+        Some("test".into()),
+        "jev-test",
+        0.0,
+        2,
+        6,
+        600_000,
+        20,
+        60,
+        0.3,
+        0.15,
+        0.4,
+        true,
+    )
+    .with_part_chars(2000)
+    .with_max_prompt_tokens(1900);
+
+    let p = antibluff_engine::ScanPipeline::new(
+        antibluff_fetch::FetchConfig {
+            cache_dir: temp.path().join("cache"),
+            force_refresh: false,
+            timeout_secs: 30,
+            fetch_previous_version: false,
+        },
+        antibluff_binary::BinaryScanConfig {
+            enable_ghidra: false,
+            ..antibluff_binary::BinaryScanConfig::default()
+        },
+        antibluff_llm::LlmConfig::from_settings(true, "", None, "", 0.0, 1, 20, None, None),
+        None,
+    )
+    .unwrap()
+    .with_jev_config(cfg);
+
+    let report = scan(&p, &package).await;
+
+    assert_eq!(
+        oversized_400_hits.load(Ordering::SeqCst),
+        0,
+        "proactive token-density sizing must avoid wasted HTTP 400 probes"
+    );
+    assert!(
+        jev_hits.load(Ordering::SeqCst) >= 2,
+        "expected dense chunk to be proactively split into >= 2 parts, got {} hits",
+        jev_hits.load(Ordering::SeqCst)
+    );
+    assert_eq!(report.timings["jev_requests_failed"], 0);
+    assert_eq!(
+        outcome(&report),
+        JevPackageOutcome::Flagged as u64,
+        "{:?}",
+        report.timings
+    );
+}
+
+#[tokio::test]
+async fn leaf_level_retry_retries_only_failed_subpart_without_resending_parent() {
+    let temp = tempfile::tempdir().unwrap();
+    let package = temp.path().join("package");
+    let body = format!(
+        "const https = require('https');\n{}// MOCK_EXFIL\nmodule.exports = (u) => https.get(u);\n",
+        "const x = 1 + 2 + 3 + 4 + 5;\n".repeat(50)
+    );
+    assert!(body.len() > 1000 && body.len() < 2000);
+    write_package(
+        &package,
+        &[
+            (
+                "package.json",
+                r#"{"name":"leaf-retry","version":"1.0.0","main":"index.js"}"#,
+            ),
+            ("index.js", &body),
+        ],
+    );
+
+    let parent_400_hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let left_hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let right_hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+    let p_hits = parent_400_hits.clone();
+    let l_hits = left_hits.clone();
+    let r_hits = right_hits.clone();
+
+    let (jev_url, total_hits) = serve(move |request| {
+        let code = request["state"]["code"].as_str().unwrap_or_default();
+        let note = request["state"]["code_is_one_part_of_the_file"]
+            .as_str()
+            .unwrap_or_default();
+        if code.len() > 1200 {
+            p_hits.fetch_add(1, Ordering::SeqCst);
+            return (
+                400,
+                serde_json::json!({ "error": "prompt 0 has 2418 tokens; expected 1-2048" }),
+            );
+        }
+        if note.contains("sub-part 1 of 2") {
+            l_hits.fetch_add(1, Ordering::SeqCst);
+            return jev_answers(request);
+        }
+        if note.contains("sub-part 2 of 2") {
+            let attempt = r_hits.fetch_add(1, Ordering::SeqCst);
+            if attempt == 0 {
+                return (400, serde_json::json!({ "error": "transient failure" }));
+            }
+            return jev_answers(request);
+        }
+        jev_answers(request)
+    })
+    .await;
+
+    // Disable proactive token sizing so the reactive HTTP 400 split path is exercised directly.
+    let cfg = antibluff_llm::jev::JevConfig::from_settings(
+        true,
+        &jev_url,
+        Some("test".into()),
+        "jev-test",
+        0.0,
+        2,
+        6,
+        600_000,
+        20,
+        60,
+        0.3,
+        0.15,
+        0.4,
+        true,
+    )
+    .with_part_chars(2000)
+    .with_max_prompt_tokens(0);
+
+    let p = antibluff_engine::ScanPipeline::new(
+        antibluff_fetch::FetchConfig {
+            cache_dir: temp.path().join("cache"),
+            force_refresh: false,
+            timeout_secs: 30,
+            fetch_previous_version: false,
+        },
+        antibluff_binary::BinaryScanConfig {
+            enable_ghidra: false,
+            ..antibluff_binary::BinaryScanConfig::default()
+        },
+        antibluff_llm::LlmConfig::from_settings(true, "", None, "", 0.0, 1, 20, None, None),
+        None,
+    )
+    .unwrap()
+    .with_jev_config(cfg);
+
+    let report = scan(&p, &package).await;
+
+    assert_eq!(
+        parent_400_hits.load(Ordering::SeqCst),
+        1,
+        "retry pass must not re-send the oversized parent chunk"
+    );
+    assert_eq!(
+        left_hits.load(Ordering::SeqCst),
+        1,
+        "retry pass must not re-send already-succeeded sibling sub-parts"
+    );
+    assert_eq!(
+        right_hits.load(Ordering::SeqCst),
+        2,
+        "only the failed right leaf sub-part should be retried once"
+    );
+    assert_eq!(total_hits.load(Ordering::SeqCst), 4);
+    assert_eq!(report.timings["jev_requests"], 4);
+    assert_eq!(report.timings["jev_requests_failed"], 0);
+    assert_eq!(
+        outcome(&report),
+        JevPackageOutcome::Flagged as u64,
+        "{:?}",
+        report.timings
+    );
+}

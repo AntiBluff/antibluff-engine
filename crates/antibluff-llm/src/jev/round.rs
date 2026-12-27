@@ -48,8 +48,15 @@ pub(crate) fn split_code_midpoint(code: &str) -> Option<(String, String)> {
     Some((left, right))
 }
 
+struct LeafPiece {
+    code: String,
+    part_note: Option<String>,
+    depth: usize,
+    result: Result<client::Answered, String>,
+}
+
 struct SubPartOutcome {
-    pieces: Vec<(String, Result<client::Answered, String>)>,
+    pieces: Vec<LeafPiece>,
     extra_requests: u64,
 }
 
@@ -82,7 +89,12 @@ fn ask_with_token_split<'a>(
             Ok(b) => b,
             Err(e) => {
                 return SubPartOutcome {
-                    pieces: vec![(code, Err(format!("client: {e}")))],
+                    pieces: vec![LeafPiece {
+                        code,
+                        part_note,
+                        depth,
+                        result: Err(format!("client: {e}")),
+                    }],
                     extra_requests: 0,
                 };
             }
@@ -121,7 +133,12 @@ fn ask_with_token_split<'a>(
         }
 
         SubPartOutcome {
-            pieces: vec![(code, result)],
+            pieces: vec![LeafPiece {
+                code,
+                part_note,
+                depth,
+                result,
+            }],
             extra_requests: 0,
         }
     })
@@ -204,21 +221,8 @@ impl JevAuditor {
         }
         let model = self.client.config.model.as_str();
         let part_limit = self.client.config.part_chars;
+        let max_prompt_tokens = self.client.config.max_prompt_tokens;
         let max_parts = self.client.config.max_parts;
-        let plans: Vec<(Vec<String>, Vec<usize>)> = units
-            .iter()
-            .map(|unit| {
-                let parts = questions::code_parts_with_limit(&unit.code, part_limit);
-                let send = questions::parts_to_send_with_limit(parts.len(), max_parts);
-                (parts, send)
-            })
-            .collect();
-        let jobs: Vec<(usize, usize)> = plans
-            .iter()
-            .enumerate()
-            .flat_map(|(unit, (_, send))| send.iter().map(move |part| (unit, *part)))
-            .collect();
-
         let resolved_questions = questions::resolve_questions(
             &self.client.config.question_overrides,
             &self.client.config.question_arrangement,
@@ -246,6 +250,29 @@ impl JevAuditor {
             return round;
         }
 
+        let plans: Vec<(Vec<String>, Vec<usize>)> = units
+            .iter()
+            .map(|unit| {
+                let token_budget = (max_prompt_tokens > 0).then(|| {
+                    let overhead = questions::estimate_request_overhead_tokens(
+                        package,
+                        unit,
+                        &resolved_questions,
+                    );
+                    max_prompt_tokens.saturating_sub(overhead).max(128)
+                });
+                let parts =
+                    questions::code_parts_with_token_budget(&unit.code, part_limit, token_budget);
+                let send = questions::parts_to_send_with_limit(parts.len(), max_parts);
+                (parts, send)
+            })
+            .collect();
+        let jobs: Vec<(usize, usize)> = plans
+            .iter()
+            .enumerate()
+            .flat_map(|(unit, (_, send))| send.iter().map(move |part| (unit, *part)))
+            .collect();
+
         let ask_jobs = |jobs: &[(usize, usize)], deadline: tokio::time::Instant| {
             let client = &self.client;
             let plans_ref = &plans;
@@ -272,24 +299,40 @@ impl JevAuditor {
         };
 
         let mut answered = ask_jobs(&jobs, deadline).await;
-        let retry_indices: Vec<usize> = answered
+        let failed_leaves: Vec<(usize, usize)> = answered
             .iter()
             .enumerate()
-            .filter(|(_, outcome)| outcome.pieces.iter().any(|(_, r)| r.is_err()))
-            .map(|(idx, _)| idx)
+            .flat_map(|(job_idx, outcome)| {
+                outcome
+                    .pieces
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, leaf)| leaf.result.is_err())
+                    .map(move |(piece_idx, _)| (job_idx, piece_idx))
+            })
             .collect();
-        if !retry_indices.is_empty() && tokio::time::Instant::now() < deadline {
-            let retry_jobs: Vec<(usize, usize)> =
-                retry_indices.iter().map(|&idx| jobs[idx]).collect();
-            round.requests += retry_jobs.len() as u64;
-            let retried = ask_jobs(&retry_jobs, deadline).await;
-            for (retry_idx, outcome) in retried.into_iter().enumerate() {
-                round.requests += outcome.extra_requests;
-                if outcome.pieces.iter().all(|(_, r)| r.is_ok()) {
-                    answered[retry_indices[retry_idx]] = SubPartOutcome {
-                        pieces: outcome.pieces,
-                        extra_requests: answered[retry_indices[retry_idx]].extra_requests,
+        if !failed_leaves.is_empty() && tokio::time::Instant::now() < deadline {
+            let retried =
+                futures::future::join_all(failed_leaves.iter().map(|&(job_idx, piece_idx)| {
+                    let (unit_idx, _part) = jobs[job_idx];
+                    let leaf = &answered[job_idx].pieces[piece_idx];
+                    let ctx = SplitAskCtx {
+                        client: &self.client,
+                        model,
+                        package,
+                        unit: &units[unit_idx],
+                        resolved_questions: &resolved_questions,
+                        deadline,
                     };
+                    ask_with_token_split(ctx, leaf.code.clone(), leaf.part_note.clone(), leaf.depth)
+                }))
+                .await;
+            for ((job_idx, piece_idx), outcome) in failed_leaves.into_iter().zip(retried).rev() {
+                round.requests += 1 + outcome.extra_requests;
+                if outcome.pieces.len() > 1 || outcome.pieces.iter().any(|p| p.result.is_ok()) {
+                    answered[job_idx]
+                        .pieces
+                        .splice(piece_idx..=piece_idx, outcome.pieces);
                 }
             }
         }
@@ -298,8 +341,8 @@ impl JevAuditor {
             units.iter().map(|_| Vec::new()).collect();
         for ((unit, _part), outcome) in jobs.into_iter().zip(answered) {
             round.requests += 1 + outcome.extra_requests;
-            for (piece_code, result) in outcome.pieces {
-                match &result {
+            for leaf in outcome.pieces {
+                match &leaf.result {
                     Ok(answer) => {
                         round.cache_hits += answer.from_cache as u64;
                         if !answer.from_cache {
@@ -312,7 +355,7 @@ impl JevAuditor {
                         round.first_error.get_or_insert_with(|| error.clone());
                     }
                 }
-                per_unit[unit].push((piece_code, result));
+                per_unit[unit].push((leaf.code, leaf.result));
             }
         }
 

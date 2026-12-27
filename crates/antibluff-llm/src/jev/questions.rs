@@ -8,6 +8,7 @@
 mod catalog;
 mod request;
 mod resolve;
+mod tokens;
 
 pub use catalog::{Question, BROAD, MAX_PARTS, PART_CHARS, PART_OVERLAP, QUESTIONS};
 pub use request::{
@@ -15,3 +16,7 @@ pub use request::{
     parts_to_send_with_limit, AuditUnit, JevRequest, PackageState, QuestionSet, SliceState,
 };
 pub use resolve::{default_questions, resolve_questions, JevQuestionArrangement, ResolvedQuestion};
+pub use tokens::{
+    code_parts_with_token_budget, estimate_request_overhead_tokens, estimate_token_count,
+    DEFAULT_SYSTEMONE_MAX_PROMPT_TOKENS,
+};

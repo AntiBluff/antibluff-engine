@@ -1,6 +1,8 @@
 //! Explicit settings constructor and builder methods for [`JevConfig`].
 
-use super::super::questions::{JevQuestionArrangement, MAX_PARTS, PART_CHARS};
+use super::super::questions::{
+    JevQuestionArrangement, DEFAULT_SYSTEMONE_MAX_PROMPT_TOKENS, MAX_PARTS, PART_CHARS,
+};
 use super::config::{
     JevConfig, JevProtocol, DEFAULT_BASE_URL, DEFAULT_CHAT_BASE_URL, DEFAULT_MODEL,
 };
@@ -59,6 +61,7 @@ impl JevConfig {
             concurrency: concurrency.max(1),
             max_slices,
             part_chars: PART_CHARS,
+            max_prompt_tokens: DEFAULT_SYSTEMONE_MAX_PROMPT_TOKENS,
             max_parts: MAX_PARTS,
             sweep_budget_chars,
             sweep_max_files: 24,
@@ -85,6 +88,11 @@ impl JevConfig {
             && (self.base_url.trim().is_empty() || self.base_url == DEFAULT_BASE_URL)
         {
             self.base_url = DEFAULT_CHAT_BASE_URL.to_string();
+        }
+        if protocol == JevProtocol::OpenAiChat
+            && self.max_prompt_tokens == DEFAULT_SYSTEMONE_MAX_PROMPT_TOKENS
+        {
+            self.max_prompt_tokens = 0;
         }
         self.protocol = protocol;
         self
@@ -131,6 +139,17 @@ impl JevConfig {
     /// Override the maximum character count per code chunk sent to Jev (clamped to `>= 400`).
     pub fn with_part_chars(mut self, part_chars: usize) -> Self {
         self.part_chars = part_chars.max(400);
+        self
+    }
+
+    /// Override the soft pre-flight prompt token budget (`0` disables proactive token-density
+    /// sizing; positive values are clamped to `>= 256`).
+    pub fn with_max_prompt_tokens(mut self, max_prompt_tokens: usize) -> Self {
+        self.max_prompt_tokens = if max_prompt_tokens == 0 {
+            0
+        } else {
+            max_prompt_tokens.max(256)
+        };
         self
     }
 

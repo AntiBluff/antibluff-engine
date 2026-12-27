@@ -14,6 +14,7 @@ const MANAGED_ENV_VARS: &[&str] = &[
     "JEV_API_KEY",
     "JEV_MODEL",
     "JEV_PART_CHARS",
+    "JEV_MAX_PROMPT_TOKENS",
     "SARVAM_API_KEY",
     "OPENAI_API_KEY",
     "LLM_BASE_URL",
@@ -204,6 +205,58 @@ fn local_jev_part_chars_and_non_sarvam_reasoning_effort_are_honored() {
             let llm = LlmConfig::from_env_or_flags(false, None, None, None, None);
             assert_eq!(llm.reasoning_effort.as_deref(), Some("none"));
             assert_eq!(llm.max_tokens, Some(4096));
+        },
+    );
+}
+
+#[test]
+fn jev_max_prompt_tokens_defaults_and_env_overrides() {
+    with_clean_env(
+        &[
+            ("JEV_PROTOCOL", "systemone"),
+            ("JEV_BASE_URL", "http://127.0.0.1:11434/v1/systemone"),
+        ],
+        || {
+            let jev = JevConfig::from_env_or_flags(false, Some("jev"));
+            assert_eq!(
+                jev.max_prompt_tokens,
+                antibluff_llm::jev::questions::DEFAULT_SYSTEMONE_MAX_PROMPT_TOKENS
+            );
+        },
+    );
+
+    with_clean_env(
+        &[
+            ("JEV_PROTOCOL", "openai"),
+            ("JEV_BASE_URL", "http://127.0.0.1:1337/v1"),
+        ],
+        || {
+            let jev = JevConfig::from_env_or_flags(false, Some("jev"));
+            assert_eq!(jev.max_prompt_tokens, 0);
+        },
+    );
+
+    with_clean_env(
+        &[
+            ("JEV_PROTOCOL", "systemone"),
+            ("JEV_BASE_URL", "http://127.0.0.1:11434/v1/systemone"),
+            ("JEV_MAX_PROMPT_TOKENS", "0"),
+        ],
+        || {
+            let jev = JevConfig::from_env_or_flags(false, Some("jev"));
+            assert_eq!(jev.max_prompt_tokens, 0);
+        },
+    );
+
+    with_clean_env(
+        &[
+            ("JEV_PROTOCOL", "systemone"),
+            ("JEV_BASE_URL", "http://127.0.0.1:11434/v1/systemone"),
+            ("JEV_MAX_PROMPT_TOKENS", "100"),
+        ],
+        || {
+            let jev = JevConfig::from_env_or_flags(false, Some("jev"));
+            assert_eq!(jev.max_prompt_tokens, 256);
         },
     );
 }

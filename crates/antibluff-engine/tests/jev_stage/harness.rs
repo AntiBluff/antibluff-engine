@@ -107,6 +107,12 @@ pub fn pipeline_with_protocol(
             concurrency: 4,
             max_slices: 6,
             part_chars: antibluff_llm::jev::questions::PART_CHARS,
+            max_prompt_tokens: match protocol {
+                JevProtocol::SystemOne => {
+                    antibluff_llm::jev::questions::DEFAULT_SYSTEMONE_MAX_PROMPT_TOKENS
+                }
+                JevProtocol::OpenAiChat => 0,
+            },
             max_parts: antibluff_llm::jev::questions::MAX_PARTS,
             sweep_budget_chars: 600_000,
             sweep_max_files: 24,

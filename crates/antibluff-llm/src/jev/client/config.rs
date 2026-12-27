@@ -1,6 +1,8 @@
 //! Protocol selection and environment-driven configuration for Jev.
 
-use super::super::questions::{JevQuestionArrangement, MAX_PARTS, PART_CHARS};
+use super::super::questions::{
+    JevQuestionArrangement, DEFAULT_SYSTEMONE_MAX_PROMPT_TOKENS, MAX_PARTS, PART_CHARS,
+};
 pub(crate) use crate::auditor::is_loopback;
 use crate::auditor::non_empty_env as env;
 use crate::prompts::{ContextTextOverrides, JevQuestionOverrides};
@@ -58,6 +60,10 @@ pub struct JevConfig {
     pub max_slices: usize,
     /// Maximum characters per code part sent in one Jev request (default `PART_CHARS` = 6000).
     pub part_chars: usize,
+    /// Soft pre-flight prompt token budget per Jev request (`0` disables proactive token-density
+    /// sizing). Defaults to `DEFAULT_SYSTEMONE_MAX_PROMPT_TOKENS` (1900) for `systemone` and `0`
+    /// for `openai` chat endpoints.
+    pub max_prompt_tokens: usize,
     /// Maximum parts sent per unit (default `MAX_PARTS` = 100).
     pub max_parts: usize,
     /// Characters of unsliced files sent per package in the second round. 0 turns it off.
@@ -103,6 +109,7 @@ impl JevConfig {
             concurrency: 1,
             max_slices: 0,
             part_chars: PART_CHARS,
+            max_prompt_tokens: DEFAULT_SYSTEMONE_MAX_PROMPT_TOKENS,
             max_parts: MAX_PARTS,
             sweep_budget_chars: 0,
             sweep_max_files: 0,
@@ -190,6 +197,12 @@ impl JevConfig {
             part_chars: number("JEV_PART_CHARS")
                 .map(|n| (n as usize).max(400))
                 .unwrap_or(PART_CHARS),
+            max_prompt_tokens: match number("JEV_MAX_PROMPT_TOKENS") {
+                Some(0) => 0,
+                Some(n) => (n as usize).max(256),
+                None if protocol == JevProtocol::SystemOne => DEFAULT_SYSTEMONE_MAX_PROMPT_TOKENS,
+                None => 0,
+            },
             max_parts: number("JEV_MAX_PARTS")
                 .map(|n| (n as usize).max(2))
                 .unwrap_or(MAX_PARTS),
