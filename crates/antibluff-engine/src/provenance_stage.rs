@@ -14,7 +14,8 @@ impl ScanPipeline {
         release: &ExtractedArtifact,
         enable_binary: bool,
     ) -> Vec<Finding> {
-        let mut findings = self.static_analyzer.analyze_artifact(release).findings;
+        let mut static_out = self.static_analyzer.analyze_artifact(release);
+        let mut findings = static_out.findings;
         if enable_binary {
             let triage_only = BinaryAnalyzer::with_cache_dir(
                 BinaryScanConfig {
@@ -24,7 +25,16 @@ impl ScanPipeline {
                 &self.fetcher.config().cache_dir,
             );
             match triage_only.analyze_artifact(release) {
-                Ok(mut bin) => findings.append(&mut bin.findings),
+                Ok(mut bin) => {
+                    findings.append(&mut bin.findings);
+                    if static_out.trusted_provider.is_some() {
+                        antibluff_static::trusted_providers::reconcile_trusted_provider_post_binary(
+                            release,
+                            &mut findings,
+                            &mut static_out.trusted_provider_deescalations,
+                        );
+                    }
+                }
                 Err(err) => tracing::warn!(
                     "Comparison release binary triage failed for {}@{}: {err:#}",
                     release.resolved_name,

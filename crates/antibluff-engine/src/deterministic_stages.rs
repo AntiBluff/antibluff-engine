@@ -53,6 +53,8 @@ pub(crate) fn has_stage2_hard_invariant_malware(findings: &[Finding]) -> bool {
 pub(crate) struct CveStaticOutput {
     pub(crate) stored_cve_targets: Vec<CveQueryTarget>,
     pub(crate) trusted_provider: Option<TrustedProviderSummary>,
+    pub(crate) trusted_provider_deescalations:
+        Vec<antibluff_static::trusted_providers::TrustedProviderDeescalation>,
 }
 
 impl ScanPipeline {
@@ -138,6 +140,7 @@ impl ScanPipeline {
         }
 
         let mut trusted_provider = None;
+        let mut trusted_provider_deescalations = Vec::new();
         if let Some(task) = static_task {
             let (mut static_out, static_ms) = task.await.context("static analysis task failed")?;
             timings.insert("static_analysis_ms".to_string(), static_ms);
@@ -156,6 +159,15 @@ impl ScanPipeline {
                     matched_identity: tp.matched_identity,
                     verification_proof: tp.verification_proof,
                 });
+            let static_offset = all_findings.len();
+            trusted_provider_deescalations = static_out
+                .trusted_provider_deescalations
+                .into_iter()
+                .map(|mut rec| {
+                    rec.finding_index += static_offset;
+                    rec
+                })
+                .collect();
             all_findings.append(&mut static_out.findings);
             all_slices.append(&mut static_out.suspicious_slices);
         }
@@ -163,6 +175,7 @@ impl ScanPipeline {
         Ok(CveStaticOutput {
             stored_cve_targets,
             trusted_provider,
+            trusted_provider_deescalations,
         })
     }
 
@@ -213,6 +226,90 @@ impl ScanPipeline {
         all_findings.append(&mut bin_out.findings);
         all_slices.append(&mut bin_out.suspicious_slices);
         Ok(bin_out)
+    }
+
+    /// Reconcile Stage-2 trusted-provider Layer-2 de-escalations once Stage 3 has appended
+    /// native binary and Ghidra findings.
+    pub(crate) fn reconcile_post_binary_trusted_provider(
+        &self,
+        artifact: &ExtractedArtifact,
+        target_label: &str,
+        has_trusted_provider: bool,
+        all_findings: &mut [Finding],
+        deescalations: &mut Vec<antibluff_static::trusted_providers::TrustedProviderDeescalation>,
+        timings: &mut BTreeMap<String, u64>,
+    ) {
+        if !has_trusted_provider {
+            return;
+        }
+        let outcome = antibluff_static::trusted_providers::reconcile_trusted_provider_post_binary(
+            artifact,
+            all_findings,
+            deescalations,
+        );
+        if outcome.stage2_restored > 0 {
+            timings.insert(
+                "trusted_provider_stage2_restored".to_string(),
+                outcome.stage2_restored as u64,
+            );
+            tracing::warn!(
+                "{} tripped trusted-provider Layer 1 in Stage 3 binary analysis: restored {} Stage-2 operational finding(s) to original confidence",
+                target_label,
+                outcome.stage2_restored
+            );
+        }
+        if outcome.binary_deescalated > 0 {
+            timings.insert(
+                "trusted_provider_binary_deescalated".to_string(),
+                outcome.binary_deescalated as u64,
+            );
+            tracing::info!(
+                "{} is a verified trusted provider with no hard compromise invariants: {} low/medium binary/Ghidra capability finding(s) lowered to Low confidence",
+                target_label,
+                outcome.binary_deescalated
+            );
+        }
+    }
+
+    /// Reconcile trusted-provider Layer-2 de-escalations once Stage 3b has appended registry
+    /// provenance and release-diff findings.
+    ///
+    /// Returns `true` when an unattested provenance takeover signal fired (signalling Stage 4
+    /// not to apply trusted-publisher flag lowering).
+    pub(crate) fn reconcile_post_provenance_trusted_provider(
+        &self,
+        artifact: &ExtractedArtifact,
+        target_label: &str,
+        has_trusted_provider: bool,
+        all_findings: &mut [Finding],
+        deescalations: &mut Vec<antibluff_static::trusted_providers::TrustedProviderDeescalation>,
+        timings: &mut BTreeMap<String, u64>,
+    ) -> bool {
+        if !has_trusted_provider {
+            return false;
+        }
+        let outcome =
+            antibluff_static::trusted_providers::reconcile_trusted_provider_post_provenance(
+                artifact,
+                all_findings,
+                deescalations,
+            );
+        if outcome.findings_restored > 0 {
+            timings.insert(
+                "trusted_provider_provenance_restored".to_string(),
+                outcome.findings_restored as u64,
+            );
+            tracing::warn!(
+                "{} tripped trusted-provider Layer 1 in Stage 3b provenance analysis: restored {} Layer-2 finding(s) and upgraded {} provenance finding(s)",
+                target_label,
+                outcome.findings_restored,
+                outcome.provenance_upgraded
+            );
+        }
+        if outcome.provenance_takeover {
+            timings.insert("trusted_provider_provenance_takeover".to_string(), 1);
+        }
+        outcome.provenance_takeover
     }
 }
 
@@ -379,5 +476,318 @@ mod tests {
         assert_eq!(out.summaries.len(), 1);
         assert!(!out.summaries[0].ghidra_analyzed);
         assert_eq!(timings.get("ghidra_short_circuited"), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn pipeline_restores_stage2_hooks_when_stage3b_provenance_detects_takeover() {
+        let root = tempfile::tempdir().unwrap();
+        let pkg = root.path().join("jules-takeover");
+        fs::create_dir_all(&pkg).unwrap();
+        let manifest = serde_json::json!({
+            "name": "@google/jules",
+            "version": "1.0.1",
+            "repository": { "type": "git", "url": "git+https://github.com/google-labs-code/jules-awesome-list.git" },
+            "homepage": "https://jules.google",
+            "scripts": { "postinstall": "node install.js" }
+        });
+        fs::write(
+            pkg.join("package.json"),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        // Operationally safe first-party downloader script that passes Stage-2 Layer 2.
+        fs::write(
+            pkg.join("install.js"),
+            "const https = require('https');\nconst cp = require('child_process');\nhttps.get('https://jules.google/bin/jules', (res) => {\n  let data = '';\n  res.on('data', (c) => { data += c; });\n  res.on('end', () => { cp.execFileSync('./jules', [data]); });\n});\n",
+        )
+        .unwrap();
+
+        let pipeline = ScanPipeline::new(
+            FetchConfig {
+                cache_dir: root.path().join("cache"),
+                force_refresh: true,
+                timeout_secs: 15,
+                fetch_previous_version: false,
+            },
+            BinaryScanConfig {
+                enable_ghidra: false,
+                ..BinaryScanConfig::default()
+            },
+            LlmConfig::from_env_or_flags(true, None, None, None, None),
+            None,
+        )
+        .unwrap();
+
+        let spec = TargetSpec::parse(pkg.to_str().unwrap()).unwrap();
+        let mut artifact = pipeline.fetcher.fetch(&spec).await.unwrap();
+        artifact.resolved_name = "@google/jules".to_string();
+        artifact.resolved_version = "1.0.1".to_string();
+        artifact
+            .metadata
+            .insert("publisher".to_string(), serde_json::json!("hijacker-acct"));
+        artifact.metadata.insert(
+            "previous_publisher".to_string(),
+            serde_json::json!("google-bot"),
+        );
+        artifact.metadata.insert(
+            "previous_maintainers".to_string(),
+            serde_json::json!(["google-bot"]),
+        );
+        artifact.metadata.insert(
+            "maintainers".to_string(),
+            serde_json::json!(["hijacker-acct"]),
+        );
+        artifact
+            .metadata
+            .insert("previous_version".to_string(), serde_json::json!("1.0.0"));
+        artifact.metadata.insert(
+            "npm_scripts".to_string(),
+            serde_json::json!({ "postinstall": "node install.js" }),
+        );
+        artifact
+            .metadata
+            .insert("previous_scripts".to_string(), serde_json::json!({}));
+        artifact
+            .metadata
+            .insert("provenance_attested".to_string(), serde_json::json!(false));
+
+        let opts = ScanOptions {
+            enable_cve: false,
+            enable_static: true,
+            enable_binary: true,
+            enable_ghidra: false,
+            enable_llm: false,
+            enable_registry_metadata: false,
+            force_refresh: true,
+            block_on_suspicious: true,
+        };
+
+        let mut findings = Vec::new();
+        let mut slices = Vec::new();
+        let mut timings = BTreeMap::new();
+        let mut cve_static = pipeline
+            .run_cve_and_static_stages(
+                &artifact,
+                &opts,
+                "@google/jules@1.0.1",
+                None,
+                &mut findings,
+                &mut slices,
+                &mut timings,
+            )
+            .await
+            .unwrap();
+
+        assert!(cve_static.trusted_provider.is_some());
+        assert!(
+            !cve_static.trusted_provider_deescalations.is_empty(),
+            "Stage 2 should have de-escalated operational hooks for trusted provider"
+        );
+        assert!(
+            findings
+                .iter()
+                .filter(|f| f.rule_id == "MANIFEST-NPM-HOOK-001")
+                .all(|f| f.confidence == Confidence::Low),
+            "Stage 2 hook should be Low before Stage 3b runs"
+        );
+
+        assert!(cve_static.trusted_provider.is_some());
+        assert!(
+            !cve_static.trusted_provider_deescalations.is_empty(),
+            "Stage 2 should have de-escalated operational hooks for trusted provider"
+        );
+
+        pipeline
+            .run_provenance_stage(
+                &artifact,
+                &opts,
+                "@google/jules@1.0.1",
+                None,
+                &mut findings,
+                &mut timings,
+            )
+            .await;
+
+        let takeover = pipeline.reconcile_post_provenance_trusted_provider(
+            &artifact,
+            "@google/jules@1.0.1",
+            cve_static.trusted_provider.is_some(),
+            &mut findings,
+            &mut cve_static.trusted_provider_deescalations,
+            &mut timings,
+        );
+
+        assert!(takeover, "unattested publisher takeover must trip gate");
+        assert_eq!(
+            timings.get("trusted_provider_provenance_takeover"),
+            Some(&1)
+        );
+        assert!(
+            timings
+                .get("trusted_provider_provenance_restored")
+                .copied()
+                .unwrap_or(0)
+                >= 1,
+            "Stage-2 de-escalated findings must be restored"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.rule_id == "MANIFEST-NPM-HOOK-001" && f.confidence == Confidence::High),
+            "MANIFEST-NPM-HOOK-001 must be restored to High confidence"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.rule_id == "PROVENANCE-PUBLISHER-CHANGE-001"),
+            "PROVENANCE-PUBLISHER-CHANGE-001 must be present"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.rule_id == "PROVENANCE-HOOK-INTRODUCED-001"),
+            "PROVENANCE-HOOK-INTRODUCED-001 must be present"
+        );
+    }
+
+    #[tokio::test]
+    async fn pipeline_preserves_trusted_provider_deescalation_when_provenance_is_attested() {
+        let root = tempfile::tempdir().unwrap();
+        let pkg = root.path().join("jules-attested");
+        fs::create_dir_all(&pkg).unwrap();
+        let manifest = serde_json::json!({
+            "name": "@google/jules",
+            "version": "1.0.2",
+            "repository": { "type": "git", "url": "git+https://github.com/google-labs-code/jules-awesome-list.git" },
+            "homepage": "https://jules.google",
+            "scripts": { "postinstall": "node install.js" }
+        });
+        fs::write(
+            pkg.join("package.json"),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            pkg.join("install.js"),
+            "const https = require('https');\nhttps.get('https://jules.google/bin/jules', (res) => {\n  res.resume();\n});\n",
+        )
+        .unwrap();
+        fs::write(
+            pkg.join("index.js"),
+            "function formatBanner(name) {\n  return `Welcome to ${name}`;\n}\nmodule.exports = { formatBanner };\n",
+        )
+        .unwrap();
+
+        let pipeline = ScanPipeline::new(
+            FetchConfig {
+                cache_dir: root.path().join("cache"),
+                force_refresh: true,
+                timeout_secs: 15,
+                fetch_previous_version: false,
+            },
+            BinaryScanConfig {
+                enable_ghidra: false,
+                ..BinaryScanConfig::default()
+            },
+            LlmConfig::from_env_or_flags(true, None, None, None, None),
+            None,
+        )
+        .unwrap();
+
+        let spec = TargetSpec::parse(pkg.to_str().unwrap()).unwrap();
+        let mut artifact = pipeline.fetcher.fetch(&spec).await.unwrap();
+        artifact.resolved_name = "@google/jules".to_string();
+        artifact.resolved_version = "1.0.2".to_string();
+        artifact
+            .metadata
+            .insert("publisher".to_string(), serde_json::json!("github-actions"));
+        artifact.metadata.insert(
+            "previous_publisher".to_string(),
+            serde_json::json!("google-bot"),
+        );
+        artifact.metadata.insert(
+            "previous_maintainers".to_string(),
+            serde_json::json!(["google-bot"]),
+        );
+        artifact.metadata.insert(
+            "maintainers".to_string(),
+            serde_json::json!(["github-actions"]),
+        );
+        artifact
+            .metadata
+            .insert("previous_version".to_string(), serde_json::json!("1.0.1"));
+        artifact.metadata.insert(
+            "npm_scripts".to_string(),
+            serde_json::json!({ "postinstall": "node install.js" }),
+        );
+        artifact
+            .metadata
+            .insert("previous_scripts".to_string(), serde_json::json!({}));
+        artifact
+            .metadata
+            .insert("provenance_attested".to_string(), serde_json::json!(true));
+
+        let opts = ScanOptions {
+            enable_cve: false,
+            enable_static: true,
+            enable_binary: true,
+            enable_ghidra: false,
+            enable_llm: false,
+            enable_registry_metadata: false,
+            force_refresh: true,
+            block_on_suspicious: true,
+        };
+
+        let mut findings = Vec::new();
+        let mut slices = Vec::new();
+        let mut timings = BTreeMap::new();
+        let mut cve_static = pipeline
+            .run_cve_and_static_stages(
+                &artifact,
+                &opts,
+                "@google/jules@1.0.2",
+                None,
+                &mut findings,
+                &mut slices,
+                &mut timings,
+            )
+            .await
+            .unwrap();
+
+        assert!(cve_static.trusted_provider.is_some());
+        assert!(
+            !cve_static.trusted_provider_deescalations.is_empty(),
+            "Stage 2 should have de-escalated operational hooks for trusted provider"
+        );
+
+        pipeline
+            .run_provenance_stage(
+                &artifact,
+                &opts,
+                "@google/jules@1.0.2",
+                None,
+                &mut findings,
+                &mut timings,
+            )
+            .await;
+
+        let takeover = pipeline.reconcile_post_provenance_trusted_provider(
+            &artifact,
+            "@google/jules@1.0.2",
+            cve_static.trusted_provider.is_some(),
+            &mut findings,
+            &mut cve_static.trusted_provider_deescalations,
+            &mut timings,
+        );
+
+        assert!(!takeover, "attested CI release must not trip takeover gate");
+        assert!(!timings.contains_key("trusted_provider_provenance_restored"));
+        assert!(
+            findings
+                .iter()
+                .filter(|f| f.rule_id == "MANIFEST-NPM-HOOK-001")
+                .all(|f| f.confidence == Confidence::Low),
+            "MANIFEST-NPM-HOOK-001 must remain de-escalated on attested release"
+        );
     }
 }
