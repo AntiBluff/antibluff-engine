@@ -1,5 +1,5 @@
 use crate::cli::OutputFormat;
-use antibluff_core::{sarif::to_sarif, RiskVerdict, ScanReport, Severity};
+use antibluff_core::{sarif::to_sarif_runs, RiskVerdict, ScanReport, Severity};
 use anyhow::Result;
 use colored::Colorize;
 use std::fs;
@@ -34,7 +34,7 @@ pub fn emit_reports(
             }
         }
         OutputFormat::Sarif => {
-            let sarif_doc = to_sarif(&reports[0]);
+            let sarif_doc = to_sarif_runs(reports);
             let sarif_str = serde_json::to_string_pretty(&sarif_doc)?;
             if let Some(out_path) = output {
                 fs::write(out_path, &sarif_str)?;

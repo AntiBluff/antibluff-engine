@@ -1,7 +1,7 @@
-use crate::cli::ScanArgs;
+use crate::cli::{FailOn, ScanArgs};
 use crate::output::emit_reports;
 use antibluff_binary::BinaryScanConfig;
-use antibluff_core::{ScanOptions, TargetSpec};
+use antibluff_core::{RiskVerdict, ScanOptions, ScanReport, TargetSpec};
 use antibluff_engine::ScanPipeline;
 use antibluff_fetch::FetchConfig;
 use antibluff_llm::agent::AgentConfig;
@@ -10,7 +10,20 @@ use antibluff_llm::LlmConfig;
 use anyhow::Result;
 use std::collections::BTreeSet;
 
-pub async fn run_scan(args: ScanArgs) -> Result<()> {
+/// Distinct non-zero exit code returned when `--fail-on` is triggered by a scan verdict.
+/// Exit code 1 is reserved for runtime errors and exit code 2 for CLI argument errors.
+pub const EXIT_CODE_POLICY_FAILED: u8 = 3;
+
+pub fn evaluate_fail_on(reports: &[ScanReport], fail_on: Option<FailOn>) -> Option<RiskVerdict> {
+    let threshold = fail_on?;
+    reports
+        .iter()
+        .map(|report| report.verdict)
+        .filter(|verdict| threshold.triggered_by(*verdict))
+        .max()
+}
+
+pub async fn run_scan(args: ScanArgs) -> Result<u8> {
     let fetch_cfg = FetchConfig {
         force_refresh: args.force_refresh,
         ..FetchConfig::default()
@@ -100,5 +113,89 @@ pub async fn run_scan(args: ScanArgs) -> Result<()> {
         reports.push(report);
     }
 
-    emit_reports(&reports, args.format, args.output.as_deref())
+    emit_reports(&reports, args.format, args.output.as_deref())?;
+
+    if let Some(worst_verdict) = evaluate_fail_on(&reports, args.fail_on) {
+        let threshold = args.fail_on.expect("evaluated Some threshold");
+        let failing_count = reports
+            .iter()
+            .filter(|r| threshold.triggered_by(r.verdict))
+            .count();
+        eprintln!(
+            "CI gate failed: {failing_count}/{} target(s) met or exceeded --fail-on {} (worst verdict: {worst_verdict})",
+            reports.len(),
+            threshold.label()
+        );
+        return Ok(EXIT_CODE_POLICY_FAILED);
+    }
+
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use std::collections::BTreeMap;
+
+    fn report_with_verdict(verdict: RiskVerdict) -> ScanReport {
+        ScanReport {
+            scanned_at: Utc::now(),
+            target: TargetSpec::parse("npm:demo@1.0.0").unwrap(),
+            resolved_name: "demo".to_string(),
+            resolved_version: "1.0.0".to_string(),
+            archive_sha256: "abc".to_string(),
+            files_scanned: 1,
+            risk_score: 0,
+            verdict,
+            findings: Vec::new(),
+            binaries: Vec::new(),
+            suspicious_slices_analyzed: 0,
+            llm_auditor_used: false,
+            llm_provider: None,
+            engine_version: String::new(),
+            cache_hit: false,
+            timings: BTreeMap::new(),
+            cve_targets: Vec::new(),
+            trusted_provider: None,
+            usage: None,
+        }
+    }
+
+    #[test]
+    fn fail_on_thresholds_match_expected_verdicts() {
+        let clean = vec![report_with_verdict(RiskVerdict::Clean)];
+        let low = vec![report_with_verdict(RiskVerdict::LowRisk)];
+        let suspicious = vec![report_with_verdict(RiskVerdict::Suspicious)];
+        let malicious = vec![report_with_verdict(RiskVerdict::MaliciousOrCritical)];
+        let mixed = vec![
+            report_with_verdict(RiskVerdict::Clean),
+            report_with_verdict(RiskVerdict::Suspicious),
+            report_with_verdict(RiskVerdict::LowRisk),
+        ];
+
+        assert_eq!(evaluate_fail_on(&malicious, None), None);
+
+        assert_eq!(evaluate_fail_on(&clean, Some(FailOn::Low)), None);
+        assert_eq!(
+            evaluate_fail_on(&low, Some(FailOn::Low)),
+            Some(RiskVerdict::LowRisk)
+        );
+
+        assert_eq!(evaluate_fail_on(&low, Some(FailOn::Suspicious)), None);
+        assert_eq!(
+            evaluate_fail_on(&suspicious, Some(FailOn::Suspicious)),
+            Some(RiskVerdict::Suspicious)
+        );
+        assert_eq!(
+            evaluate_fail_on(&mixed, Some(FailOn::Suspicious)),
+            Some(RiskVerdict::Suspicious)
+        );
+
+        assert_eq!(evaluate_fail_on(&suspicious, Some(FailOn::Malicious)), None);
+        assert_eq!(
+            evaluate_fail_on(&malicious, Some(FailOn::Malicious)),
+            Some(RiskVerdict::MaliciousOrCritical)
+        );
+    }
 }
