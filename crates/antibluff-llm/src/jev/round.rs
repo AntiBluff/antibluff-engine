@@ -61,6 +61,7 @@ struct SplitAskCtx<'a> {
     unit: &'a AuditUnit,
     resolved_questions: &'a [ResolvedQuestion],
     deadline: tokio::time::Instant,
+    use_replay_cache: bool,
 }
 
 fn ask_with_token_split<'a>(
@@ -89,7 +90,8 @@ fn ask_with_token_split<'a>(
         };
         let result = match tokio::time::timeout_at(
             ctx.deadline,
-            ctx.client.ask(body, ctx.resolved_questions),
+            ctx.client
+                .ask_with_cache(body, ctx.resolved_questions, ctx.use_replay_cache),
         )
         .await
         {
@@ -132,7 +134,20 @@ impl JevAuditor {
     pub async fn audit_units(&self, package: &PackageState, units: &[AuditUnit]) -> RoundResult {
         let deadline = tokio::time::Instant::now()
             + Duration::from_secs(self.client.config.round_timeout_secs);
-        self.audit_units_with_deadline(package, units, deadline)
+        self.audit_units_with_deadline(package, units, deadline, true)
+            .await
+    }
+
+    /// Ask Jev about `units` bypassing the replay cache (both reads and writes), so live
+    /// connection probes always execute a real network round-trip.
+    pub async fn audit_units_live(
+        &self,
+        package: &PackageState,
+        units: &[AuditUnit],
+    ) -> RoundResult {
+        let deadline = tokio::time::Instant::now()
+            + Duration::from_secs(self.client.config.round_timeout_secs);
+        self.audit_units_with_deadline(package, units, deadline, false)
             .await
     }
 
@@ -155,7 +170,7 @@ impl JevAuditor {
         let wave_size = self.client.config.concurrency.max(1);
         if units.len() <= wave_size {
             let round = self
-                .audit_units_with_deadline(package, units, deadline)
+                .audit_units_with_deadline(package, units, deadline, true)
                 .await;
             return (round, units.len());
         }
@@ -167,7 +182,7 @@ impl JevAuditor {
                 break;
             }
             let wave_round = self
-                .audit_units_with_deadline(package, wave, deadline)
+                .audit_units_with_deadline(package, wave, deadline, true)
                 .await;
             let wave_blocks = wave_round
                 .findings
@@ -197,6 +212,7 @@ impl JevAuditor {
         package: &PackageState,
         units: &[AuditUnit],
         deadline: tokio::time::Instant,
+        use_replay_cache: bool,
     ) -> RoundResult {
         let mut round = RoundResult::default();
         if units.is_empty() {
@@ -266,6 +282,7 @@ impl JevAuditor {
                     unit: &units[unit],
                     resolved_questions: questions_ref,
                     deadline,
+                    use_replay_cache,
                 };
                 ask_with_token_split(ctx, parts_slice[part].clone(), note, 0).await
             }))
@@ -278,7 +295,7 @@ impl JevAuditor {
             .filter(|(_, outcome)| outcome.pieces.iter().any(|(_, r)| r.is_err()))
             .map(|(idx, _)| idx)
             .collect();
-        if !retry_indices.is_empty() && tokio::time::Instant::now() < deadline {
+        if use_replay_cache && !retry_indices.is_empty() && tokio::time::Instant::now() < deadline {
             let retry_jobs: Vec<(usize, usize)> =
                 retry_indices.iter().map(|&idx| jobs[idx]).collect();
             round.requests += retry_jobs.len() as u64;

@@ -13,12 +13,12 @@ const MAX_ATTEMPTS: u32 = 6;
 const RETRYABLE: [u16; 6] = [429, 529, 500, 502, 503, 504];
 
 impl JevClient {
-    /// Send one serialized request and return the probabilities. An identical
-    /// request that was answered before is served from the replay cache.
-    pub async fn ask(
+    /// Send one serialized request, optionally bypassing the replay cache for live probes.
+    pub async fn ask_with_cache(
         &self,
         body: Vec<u8>,
         questions: &[ResolvedQuestion],
+        use_replay_cache: bool,
     ) -> Result<Answered, String> {
         let mut include_temperature = true;
         let mut outgoing: Vec<u8> = match self.config.protocol {
@@ -41,20 +41,22 @@ impl JevClient {
             None => return Err("no API key is set for the Jev questioner".to_string()),
         };
         let mut replay_key = hex::encode(Sha256::digest(&outgoing));
-        if let Some(cached) = self
-            .replay
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_json::<CachedAnswer>(&replay_key)
-        {
-            return Ok(Answered {
-                answers: Answers(cached.answers),
-                input_tokens: cached.input_tokens,
-                output_tokens: cached.output_tokens,
-                from_cache: true,
-            });
+        if use_replay_cache {
+            if let Some(cached) = self
+                .replay
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_json::<CachedAnswer>(&replay_key)
+            {
+                return Ok(Answered {
+                    answers: Answers(cached.answers),
+                    input_tokens: cached.input_tokens,
+                    output_tokens: cached.output_tokens,
+                    from_cache: true,
+                });
+            }
+            dump_request(&replay_key, &outgoing);
         }
-        dump_request(&replay_key, &outgoing);
         let _permit = self
             .permits
             .acquire()
@@ -64,9 +66,11 @@ impl JevClient {
         let mut delay = Duration::from_secs(1);
         let mut last_error = String::new();
         for _ in 0..MAX_ATTEMPTS {
-            self.wait_if_paused().await;
-            if let Some(reason) = self.blocked_reason() {
-                return Err(reason);
+            if use_replay_cache {
+                self.wait_if_paused().await;
+                if let Some(reason) = self.blocked_reason() {
+                    return Err(reason);
+                }
             }
             let mut request = self
                 .http
@@ -80,6 +84,9 @@ impl JevClient {
                 Ok(response) => response,
                 Err(e) => {
                     last_error = format!("transport: {e}");
+                    if !use_replay_cache {
+                        return Err(last_error);
+                    }
                     tokio::time::sleep(delay).await;
                     delay = (delay * 2).min(Duration::from_secs(30));
                     continue;
@@ -96,6 +103,9 @@ impl JevClient {
                 Ok(text) => text,
                 Err(e) => {
                     last_error = format!("transport: {e}");
+                    if !use_replay_cache {
+                        return Err(last_error);
+                    }
                     tokio::time::sleep(delay).await;
                     delay = (delay * 2).min(Duration::from_secs(30));
                     continue;
@@ -125,17 +135,20 @@ impl JevClient {
                         (answers, input_tokens, output_tokens)
                     }
                 };
-                self.replay
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert_json(
-                        &replay_key,
-                        &CachedAnswer {
-                            answers: answers.0.clone(),
-                            input_tokens,
-                            output_tokens,
-                        },
-                    );
+                self.clear_block();
+                if use_replay_cache {
+                    self.replay
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert_json(
+                            &replay_key,
+                            &CachedAnswer {
+                                answers: answers.0.clone(),
+                                input_tokens,
+                                output_tokens,
+                            },
+                        );
+                }
                 return Ok(Answered {
                     answers,
                     input_tokens,
@@ -147,7 +160,9 @@ impl JevClient {
             let snippet: String = text.chars().take(300).collect();
             last_error = format!("HTTP {status}: {snippet}");
             if matches!(status, 401..=403) {
-                self.block(&last_error);
+                if use_replay_cache {
+                    self.block(&last_error);
+                }
                 return Err(last_error);
             }
             if status == 400
@@ -159,11 +174,13 @@ impl JevClient {
                 if let Some(bytes) = chat::without_temperature(&outgoing) {
                     outgoing = bytes;
                     replay_key = hex::encode(Sha256::digest(&outgoing));
-                    dump_request(&replay_key, &outgoing);
+                    if use_replay_cache {
+                        dump_request(&replay_key, &outgoing);
+                    }
                     continue;
                 }
             }
-            if !RETRYABLE.contains(&status) {
+            if !use_replay_cache || !RETRYABLE.contains(&status) {
                 return Err(last_error);
             }
             let wait = retry_after.map(Duration::from_secs_f64).unwrap_or(delay);

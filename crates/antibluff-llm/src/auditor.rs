@@ -46,6 +46,9 @@ pub struct LlmAuditOutcome {
     /// Live API spend across every request this audit sent (replay-cache hits excluded: they
     /// cost nothing). Zero when no request reached the API.
     pub usage: TokenSpend,
+    /// Error message when the audit request failed (HTTP status, transport, or JSON parse error).
+    /// `None` when `completed` is true or when no request was attempted.
+    pub last_error: Option<String>,
 }
 
 impl LlmAuditOutcome {
@@ -176,7 +179,7 @@ impl LlmAuditor {
         }
 
         let selected = rank_slices_for_audit(slices, prior_findings, self.config.max_slices);
-        self.audit_selected(
+        self.audit_selected_with_cache(
             ecosystem,
             pkg_name,
             pkg_version,
@@ -184,6 +187,38 @@ impl LlmAuditor {
             trusted_provider_summary,
             prior_findings,
             &selected,
+            true,
+        )
+        .await
+    }
+
+    /// Full audit outcome bypassing the replay cache (both reads and writes), so live
+    /// connection probes always execute a real network round-trip.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn audit_slices_detailed_live(
+        &self,
+        ecosystem: Ecosystem,
+        pkg_name: &str,
+        pkg_version: &str,
+        artifact: Option<&ExtractedArtifact>,
+        trusted_provider_summary: Option<&str>,
+        prior_findings: &[Finding],
+        slices: &[SuspiciousSlice],
+    ) -> LlmAuditOutcome {
+        if !self.is_enabled() || slices.is_empty() {
+            return LlmAuditOutcome::default();
+        }
+
+        let selected = rank_slices_for_audit(slices, prior_findings, self.config.max_slices);
+        self.audit_selected_with_cache(
+            ecosystem,
+            pkg_name,
+            pkg_version,
+            artifact,
+            trusted_provider_summary,
+            prior_findings,
+            &selected,
+            false,
         )
         .await
     }
