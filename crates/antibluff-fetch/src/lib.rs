@@ -31,6 +31,19 @@ use std::path::PathBuf;
 
 pub(crate) const MAX_SINGLE_FILE_BYTES: u64 = 128 * 1024 * 1024; // 128 MB
 pub(crate) const MAX_TOTAL_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024; // 512 MB
+/// Default ceiling on total entries unpacked from a single archive to prevent
+/// inode-exhaustion zip bombs made of thousands of 0-byte files.
+pub const DEFAULT_MAX_ARCHIVE_FILES: usize = 20_000;
+
+/// Maximum number of entries allowed when unpacking a single archive.
+/// Configurable via `ANTIBLUFF_MAX_ARCHIVE_FILES` (must be > 0).
+pub fn max_archive_files() -> usize {
+    std::env::var("ANTIBLUFF_MAX_ARCHIVE_FILES")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(DEFAULT_MAX_ARCHIVE_FILES)
+}
 
 pub(crate) use http::send_with_retry;
 
@@ -175,8 +188,9 @@ pub use classify::classify_file_kind;
 pub use inventory::{discover_dependencies, inventory_directory};
 pub(crate) use unpack::{find_npm_extract_by_integrity, remember_npm_extract};
 pub use unpack::{
-    safe_unpack_tar_gz, safe_unpack_zip, safe_unpack_zip_with_candidates, sanitize_relative_path,
-    sha256_bytes, unpack_nested_archives,
+    safe_unpack_tar_gz, safe_unpack_tar_gz_with_limit, safe_unpack_zip,
+    safe_unpack_zip_with_candidates, safe_unpack_zip_with_candidates_and_limit,
+    sanitize_relative_path, sha256_bytes, unpack_nested_archives,
 };
 pub(crate) use versions::{
     established_cutoff, established_release, infer_package_name_and_version, previous_release,

@@ -11,8 +11,10 @@ use std::path::{Component, Path, PathBuf};
 
 pub(crate) use index::{find_npm_extract_by_integrity, remember_npm_extract};
 pub use nested::unpack_nested_archives;
-pub use tar_gz::safe_unpack_tar_gz;
-pub use zip_archive::{safe_unpack_zip, safe_unpack_zip_with_candidates};
+pub use tar_gz::{safe_unpack_tar_gz, safe_unpack_tar_gz_with_limit};
+pub use zip_archive::{
+    safe_unpack_zip, safe_unpack_zip_with_candidates, safe_unpack_zip_with_candidates_and_limit,
+};
 
 pub fn sha256_bytes(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
