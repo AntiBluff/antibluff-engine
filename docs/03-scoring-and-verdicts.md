@@ -43,7 +43,7 @@ $$\text{points} = \left\lfloor \frac{\text{severity\_weight} \times \text{confid
 | `CredentialExfiltration` | `AST-TAINT-EXFIL-001`, `AST-PARAM-EXFIL-001`, `YARA-CRED-001`, `YARA-EXFIL-001`, `COMFYUI-SECRET-LEAK-001` |
 | `CodeExecution` | `AST-TAINT-RCE-001`, `AST-DYNAMIC-IMPORT-001`, `AST-PROTOTYPE-POLLUTION-001`, `YARA-C2-001`, `YARA-PERSIST-001`, other `YARA-*`, `COMFYUI-PATH-TRAVERSAL-001`/`CODE-EXEC-NODE`/`REMOTE-URL`/`XSS-INJECTION`/`NODE-*`, and non-exfil/non-obfuscation/non-hook `AST-*`/`OMZ-*` (`AST-*`/`OMZ-*` with `CredentialExfiltration`, `BackdoorObfuscation`, or `AST-*` `InstallHookExecution` map to their respective classes) |
 | `BinaryCapability` | `BIN-*`, `GHIDRA-*`, and YARA hits inside native binaries |
-| `ManifestAnomaly` | Other `MANIFEST-*` rules, `COMFYUI-CUSTOM-NODE-RISK-001`, `COMFYUI-UNSAFE-DESER-001`, and LLM findings on manifest paths |
+| `ManifestAnomaly` | Other `MANIFEST-*` rules, `COMFYUI-CUSTOM-NODE-RISK-001`, `COMFYUI-UNSAFE-DESER-001`, `COMFYUI-NODE-ENV-MUTATION-001`, and LLM findings on manifest paths |
 | `ExtensionPermission` | `MANIFEST-EXT-*`, `MANIFEST-OBSIDIAN-*`, `MANIFEST-FIGMA-*` |
 | `LlmVerified` | `LlmSemanticAuditor` / `LLM-AUDIT-*` at `Confidence::High` on code (or non-overlapping) |
 | `Provenance` | `PROVENANCE-*` |
@@ -84,4 +84,4 @@ AntiBluff **never deletes** findings during de-escalation; it caps or lowers `co
 ## 6. Report Identity & SARIF
 
 - **Equivalence fingerprint (`ScanReport::equivalence_fingerprint`):** Drops `scanned_at`, `timings`, `usage`, and `cache_hit` so two scans can be compared byte-for-byte in `antibluff bench-corpus compare`.
-- **SARIF v2.1.0 (`antibluff-core::sarif::to_sarif`):** Emits a single-run SARIF 2.1.0 document for one `ScanReport` with deduplicated `rules`, `results` mapped to physical file/line locations and snippets, and `properties` carrying `confidence`, `cve_ids`, `cwe_ids`, and `remediation` (when scanning multiple targets with `--format sarif`, the CLI exports only the first target `reports[0]`).
+- **SARIF v2.1.0 (`antibluff-core::sarif::to_sarif` / `to_sarif_runs`):** Emits a SARIF 2.1.0 document (one `run` per scanned `ScanReport`) with deduplicated `rules` (including `defaultConfiguration.level`, `help`, `security-severity`, `precision`, and normalized `external/cwe/cwe-*` tags), `results` with `ruleIndex`, normalized physical file/line locations, optional snippets, deterministic `partialFingerprints.primaryLocationLineHash`, `automationDetails`, `invocations`, and run/result `properties` carrying target metadata, verdict, `confidence`, `cve_ids`, `cwe_ids`, and `remediation`.

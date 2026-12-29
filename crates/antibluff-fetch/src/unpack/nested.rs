@@ -167,8 +167,12 @@ pub fn unpack_nested_archives(root_dir: &Path, max_depth: usize) -> Result<Vec<S
                 ));
             }
 
-            let unpack_target = arch_path.with_extension("unpacked");
+            let unpack_target = match arch_path.file_name().and_then(|n| n.to_str()) {
+                Some(name) => arch_path.with_file_name(format!("{name}.unpacked")),
+                None => arch_path.with_extension("unpacked"),
+            };
             if unpack_target.exists() {
+                let _ = fs::remove_file(&arch_path);
                 continue;
             }
             if lower.ends_with(".zip")

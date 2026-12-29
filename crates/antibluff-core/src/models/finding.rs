@@ -67,13 +67,20 @@ pub struct BinaryAnalysisSummary {
     pub ghidra_sink_functions: Vec<GhidraDecompiledFunction>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum RiskVerdict {
     Clean,
     LowRisk,
     Suspicious,
     MaliciousOrCritical,
+}
+
+impl RiskVerdict {
+    /// Returns `true` when this verdict is at least as severe as `threshold`.
+    pub fn meets_threshold(self, threshold: RiskVerdict) -> bool {
+        self >= threshold
+    }
 }
 
 impl fmt::Display for RiskVerdict {

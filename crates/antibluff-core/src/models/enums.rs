@@ -31,6 +31,18 @@ impl Severity {
             Severity::High | Severity::Critical => "error",
         }
     }
+
+    /// CVSS-scale security severity string (`0.0` to `10.0`) used by GitHub Code Scanning
+    /// to classify SARIF security alerts.
+    pub fn sarif_security_severity(&self) -> &'static str {
+        match self {
+            Severity::Info => "1.0",
+            Severity::Low => "3.0",
+            Severity::Medium => "5.5",
+            Severity::High => "8.0",
+            Severity::Critical => "9.5",
+        }
+    }
 }
 
 impl fmt::Display for Severity {
@@ -51,6 +63,17 @@ pub enum Confidence {
     Low,
     Medium,
     High,
+}
+
+impl Confidence {
+    /// SARIF rule/result precision label used by GitHub Code Scanning.
+    pub fn sarif_precision(&self) -> &'static str {
+        match self {
+            Confidence::Low => "low",
+            Confidence::Medium => "medium",
+            Confidence::High => "high",
+        }
+    }
 }
 
 impl fmt::Display for Confidence {

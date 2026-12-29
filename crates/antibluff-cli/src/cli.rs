@@ -59,9 +59,17 @@ pub struct ScanArgs {
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 
+    /// Exit with code 3 if any scanned target reaches or exceeds this verdict threshold
+    #[arg(long, value_enum)]
+    pub fail_on: Option<FailOn>,
+
     /// Disable Ghidra headless binary decompilation (Goblin fast triage still runs)
     #[arg(long)]
     pub no_ghidra: bool,
+
+    /// Run Ghidra headless decompilation even when Stage-2 static analysis already established a Critical/High hard-invariant finding
+    #[arg(long)]
+    pub force_ghidra: bool,
 
     /// Maximum seconds per binary for Ghidra headless analysis
     #[arg(long, env = "ANTIBLUFF_GHIDRA_TIMEOUT_SECS", default_value_t = 25)]
@@ -168,4 +176,39 @@ pub enum OutputFormat {
     Terminal,
     Json,
     Sarif,
+}
+
+/// Minimum verdict threshold that causes `antibluff scan` to exit with code 3.
+#[derive(Copy, Clone, PartialEq, Eq, ValueEnum, Debug)]
+pub enum FailOn {
+    /// Fail on LOW_RISK, SUSPICIOUS, or MALICIOUS_OR_CRITICAL verdicts
+    #[value(alias = "low-risk")]
+    Low,
+    /// Fail on SUSPICIOUS or MALICIOUS_OR_CRITICAL verdicts
+    Suspicious,
+    /// Fail on MALICIOUS_OR_CRITICAL verdicts
+    #[value(alias = "malicious-or-critical", alias = "critical")]
+    Malicious,
+}
+
+impl FailOn {
+    pub fn min_verdict(self) -> antibluff_core::RiskVerdict {
+        match self {
+            FailOn::Low => antibluff_core::RiskVerdict::LowRisk,
+            FailOn::Suspicious => antibluff_core::RiskVerdict::Suspicious,
+            FailOn::Malicious => antibluff_core::RiskVerdict::MaliciousOrCritical,
+        }
+    }
+
+    pub fn triggered_by(self, verdict: antibluff_core::RiskVerdict) -> bool {
+        verdict.meets_threshold(self.min_verdict())
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FailOn::Low => "low",
+            FailOn::Suspicious => "suspicious",
+            FailOn::Malicious => "malicious",
+        }
+    }
 }

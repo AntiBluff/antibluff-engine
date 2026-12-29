@@ -72,8 +72,9 @@ cargo build --release
 
 ### `scan` Flags
 
-- `-f, --format <terminal|json|sarif>` — Output format (default `terminal`). `sarif` exports the first report; `json` emits an object for 1 target or an array for multiple.
+- `-f, --format <terminal|json|sarif>` — Output format (default `terminal`). `sarif` emits a SARIF 2.1.0 document with one run per target; `json` emits an object for 1 target or an array for multiple.
 - `-o, --output <PATH>` — Write report to file (in `terminal` mode, writes pretty JSON array).
+- `--fail-on <low|suspicious|malicious>` — Exit with code `3` if any scanned target reaches or exceeds the specified verdict threshold (reports are still written before exiting).
 - `--no-osv`, `--no-llm`, `--no-ghidra`, `--no-registry-metadata` — Disable individual stages or metadata lookups.
 - `--ghidra-timeout <SECS>` (`ANTIBLUFF_GHIDRA_TIMEOUT_SECS`, default `25`), `--max-ghidra-binaries <N>` (`ANTIBLUFF_MAX_GHIDRA_BINARIES`, default `2`).
 - `--auditor <jev|openai|agent|hybrid>` — Select Stage-4 auditor (overrides `ANTIBLUFF_AUDITOR`).
@@ -82,7 +83,7 @@ cargo build --release
 - `--skills-dir <PATH>` (`ANTIBLUFF_SKILLS_DIR`), `--skills-off <ID>` (repeatable) — Load/disable user detection skills.
 - `--force-refresh` — Bypass download and extraction caches.
 
-> **Exit code note:** `antibluff scan` exits `0` on successful scan completion regardless of verdict (`CLEAN` through `MALICIOUS_OR_CRITICAL`). It exits non-zero (`1` on runtime errors, `2` on CLI argument errors).
+> **Exit code note:** Without `--fail-on`, `antibluff scan` exits `0` on successful scan completion regardless of verdict (`CLEAN` through `MALICIOUS_OR_CRITICAL`). With `--fail-on <low|suspicious|malicious>`, it exits `3` when any scanned target meets or exceeds the threshold. It exits `1` on runtime errors and `2` on CLI argument errors.
 
 ## Workspace Layout
 

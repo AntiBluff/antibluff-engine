@@ -89,6 +89,7 @@ int main(int argc, char **argv) {
         enable_ghidra: true,
         max_ghidra_binaries: 2,
         ghidra_timeout_secs: 120,
+        ..BinaryScanConfig::default()
     });
 
     let bin_res = binary_analyzer.analyze_artifact(&artifact).unwrap();
