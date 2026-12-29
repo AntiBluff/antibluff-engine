@@ -42,7 +42,7 @@ impl LlmAuditor {
                 tokio::time::sleep(Duration::from_secs(2 * attempt as u64)).await;
             }
             outcome = self
-                .audit_selected(
+                .audit_selected_with_cache(
                     ecosystem,
                     pkg_name,
                     pkg_version,
@@ -50,6 +50,7 @@ impl LlmAuditor {
                     trusted_provider_summary,
                     prior_findings,
                     &selected,
+                    true,
                 )
                 .await;
             spent += outcome.usage;
@@ -63,7 +64,7 @@ impl LlmAuditor {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn audit_selected(
+    pub(super) async fn audit_selected_with_cache(
         &self,
         ecosystem: Ecosystem,
         pkg_name: &str,
@@ -72,6 +73,7 @@ impl LlmAuditor {
         trusted_provider_summary: Option<&str>,
         prior_findings: &[Finding],
         selected: &[&SuspiciousSlice],
+        use_replay_cache: bool,
     ) -> LlmAuditOutcome {
         if selected.is_empty() {
             return LlmAuditOutcome::default();
@@ -94,16 +96,28 @@ impl LlmAuditor {
             .unwrap_or_default();
 
         match self
-            .audit_batch(ecosystem, pkg_name, pkg_version, &context_summary, selected)
+            .audit_batch_with_cache(
+                ecosystem,
+                pkg_name,
+                pkg_version,
+                &context_summary,
+                selected,
+                use_replay_cache,
+            )
             .await
         {
             Ok(mut outcome) => {
                 outcome.completed = true;
+                outcome.last_error = None;
                 outcome
             }
             Err(e) => {
-                tracing::warn!("LLM semantic batch audit failed: {}", e);
-                LlmAuditOutcome::default()
+                let err_msg = format!("{e:#}");
+                tracing::warn!("LLM semantic batch audit failed: {}", err_msg);
+                LlmAuditOutcome {
+                    last_error: Some(err_msg),
+                    ..LlmAuditOutcome::default()
+                }
             }
         }
     }

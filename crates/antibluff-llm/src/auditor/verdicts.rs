@@ -127,5 +127,6 @@ pub(crate) fn verdicts_to_outcome(
         slice_verdicts,
         completed: true,
         usage: TokenSpend::default(),
+        last_error: None,
     }
 }

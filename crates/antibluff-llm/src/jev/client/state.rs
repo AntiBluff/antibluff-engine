@@ -88,6 +88,11 @@ impl JevClient {
         *guard = Some((Instant::now() + BLOCK_AFTER_REJECTION, reason.to_string()));
     }
 
+    pub(super) fn clear_block(&self) {
+        let mut guard = self.blocked.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = None;
+    }
+
     pub(super) fn pause_all(&self, wait: Duration) {
         let until = Instant::now() + wait;
         let mut guard = self.pause_until.lock().unwrap_or_else(|e| e.into_inner());

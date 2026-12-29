@@ -14,13 +14,14 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 impl LlmAuditor {
-    pub(super) async fn audit_batch(
+    pub(super) async fn audit_batch_with_cache(
         &self,
         ecosystem: Ecosystem,
         pkg_name: &str,
         pkg_version: &str,
         project_context: &str,
         slices: &[&SuspiciousSlice],
+        use_replay_cache: bool,
     ) -> Result<LlmAuditOutcome> {
         let prompts = &self.config.prompts;
         let system_prompt =
@@ -71,7 +72,7 @@ impl LlmAuditor {
         }
 
         let (raw_response, usage) = self
-            .call_openai_compatible(system_prompt, &user_prompt)
+            .call_openai_compatible(system_prompt, &user_prompt, use_replay_cache)
             .await?;
 
         let json_str = extract_json_object(&raw_response).unwrap_or(&raw_response);
@@ -93,6 +94,7 @@ impl LlmAuditor {
         &self,
         system_prompt: &str,
         user_prompt: &str,
+        use_replay_cache: bool,
     ) -> Result<(String, TokenSpend)> {
         let mut include_temperature = true;
         let mut reasoning_effort = self.config.reasoning_effort.clone();
@@ -127,13 +129,15 @@ impl LlmAuditor {
 
             let body_bytes = serde_json::to_vec(&body).unwrap_or_default();
             let replay_key = hex::encode(Sha256::digest(&body_bytes));
-            if let Some(cached) = self
-                .replay
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_json::<String>(&replay_key)
-            {
-                return Ok((cached, TokenSpend::default()));
+            if use_replay_cache {
+                if let Some(cached) = self
+                    .replay
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_json::<String>(&replay_key)
+                {
+                    return Ok((cached, TokenSpend::default()));
+                }
             }
 
             let mut req = self.client.post(&self.config.base_url).json(&body);
@@ -141,7 +145,17 @@ impl LlmAuditor {
                 req = req.bearer_auth(key);
             }
 
-            let resp = req.send().await?;
+            let resp = match req.send().await {
+                Ok(resp) => resp,
+                Err(err) => {
+                    if err.is_timeout() {
+                        anyhow::bail!("Request timed out: {err}");
+                    } else if err.is_connect() {
+                        anyhow::bail!("Connection failed (endpoint unreachable): {err}");
+                    }
+                    return Err(err.into());
+                }
+            };
             let status = resp.status();
             let resp_text = resp.text().await.unwrap_or_default();
 
@@ -160,10 +174,12 @@ impl LlmAuditor {
                     .filter(|t| !t.is_empty());
                 if let Some(text) = text {
                     let text = text.to_string();
-                    self.replay
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert_json(&replay_key, &text);
+                    if use_replay_cache {
+                        self.replay
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert_json(&replay_key, &text);
+                    }
                     return Ok((text, spent));
                 }
                 let finish = doc
@@ -209,7 +225,7 @@ impl LlmAuditor {
 
             let snippet: String = resp_text.chars().take(300).collect();
             last_err = format!("HTTP {} from {}: {}", status, self.config.base_url, snippet);
-            if status.as_u16() != 429 && !status.is_server_error() {
+            if !use_replay_cache || (status.as_u16() != 429 && !status.is_server_error()) {
                 break;
             }
         }

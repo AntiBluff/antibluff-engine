@@ -75,6 +75,7 @@ fn benign_verdict_downgrades_linked_heuristic_but_not_hard_invariant() {
         }],
         completed: true,
         usage: TokenSpend::default(),
+        last_error: None,
     };
     let n = apply_benign_vetoes(&mut findings, &slices, &outcome, Confidence::Medium);
     assert_eq!(n, 1);
@@ -120,6 +121,7 @@ fn benign_verdict_on_hook_script_vetoes_the_manifest_hook_finding() {
         }],
         completed: true,
         usage: TokenSpend::default(),
+        last_error: None,
     };
     let n = apply_benign_vetoes(&mut findings, &slices, &outcome, Confidence::Medium);
     assert_eq!(n, 1, "only the hook whose script was reviewed is vetoed");
@@ -184,6 +186,7 @@ fn low_confidence_benign_verdict_is_ignored() {
         }],
         completed: true,
         usage: TokenSpend::default(),
+        last_error: None,
     };
     assert_eq!(
         apply_benign_vetoes(&mut findings, &slices, &outcome, Confidence::Medium),
