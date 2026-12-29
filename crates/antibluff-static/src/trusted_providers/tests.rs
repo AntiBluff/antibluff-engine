@@ -542,3 +542,353 @@ fn post_binary_deescalation_blocks_when_any_hard_invariant_present() {
     );
     assert_eq!(with_deobf[1].confidence, Confidence::Medium);
 }
+
+#[test]
+fn layer1_provenance_takeover_gate_blocks_unattested_and_allows_attested() {
+    use antibluff_core::{Confidence, DetectionEngine, Severity};
+
+    let unattested = empty_artifact();
+    let mut attested = empty_artifact();
+    attested
+        .metadata
+        .insert("provenance_attested".to_string(), serde_json::json!(true));
+
+    let takeover_findings = [
+        mock_finding(
+            "PROVENANCE-PUBLISHER-CHANGE-001",
+            "Publisher Changed",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::ManifestAudit,
+        ),
+        mock_finding(
+            "PROVENANCE-PUBLISHER-CHANGE-001",
+            "Publisher Changed With Behaviour",
+            Severity::High,
+            Confidence::Medium,
+            DetectionEngine::ManifestAudit,
+        ),
+        mock_finding(
+            "PROVENANCE-HOOK-INTRODUCED-001",
+            "Install Hook Introduced",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::ManifestAudit,
+        ),
+        mock_finding(
+            "PROVENANCE-HOOK-INTRODUCED-001",
+            "Install Hook Introduced With Inline Payload",
+            Severity::High,
+            Confidence::Medium,
+            DetectionEngine::ManifestAudit,
+        ),
+        mock_finding(
+            "PROVENANCE-NEW-INDICATOR-001",
+            "Surgical New Indicator",
+            Severity::High,
+            Confidence::High,
+            DetectionEngine::ManifestAudit,
+        ),
+    ];
+
+    for f in &takeover_findings {
+        let slice = std::slice::from_ref(f);
+        assert!(
+            has_provenance_takeover_signal(&unattested, slice),
+            "expected unattested {} ({:?}/{:?}) to trigger provenance takeover",
+            f.rule_id,
+            f.severity,
+            f.confidence
+        );
+        assert!(
+            has_hard_compromise_invariant_in_findings(&unattested, slice),
+            "expected unattested {} ({:?}/{:?}) to trip Layer 1",
+            f.rule_id,
+            f.severity,
+            f.confidence
+        );
+        assert!(
+            !has_provenance_takeover_signal(&attested, slice),
+            "attested release should not trip provenance takeover on {}",
+            f.rule_id
+        );
+        assert!(
+            !has_hard_compromise_invariant_in_findings(&attested, slice),
+            "attested release should not trip Layer 1 on {}",
+            f.rule_id
+        );
+    }
+
+    let non_takeover = [
+        mock_finding(
+            "PROVENANCE-NEW-INDICATOR-001",
+            "Non-Surgical New Indicator",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::ManifestAudit,
+        ),
+        mock_finding(
+            "PROVENANCE-NEW-INDICATOR-001",
+            "Downgraded New Indicator",
+            Severity::High,
+            Confidence::Low,
+            DetectionEngine::ManifestAudit,
+        ),
+        mock_finding(
+            "PROVENANCE-NEW-PACKAGE-001",
+            "Brand-New Package",
+            Severity::Medium,
+            Confidence::Medium,
+            DetectionEngine::ManifestAudit,
+        ),
+        mock_finding(
+            "PROVENANCE-PUBLISHER-CHANGE-001",
+            "Downgraded Publisher Change",
+            Severity::Medium,
+            Confidence::Low,
+            DetectionEngine::ManifestAudit,
+        ),
+    ];
+
+    for f in &non_takeover {
+        let slice = std::slice::from_ref(f);
+        assert!(
+            !has_provenance_takeover_signal(&unattested, slice),
+            "expected {} ({:?}/{:?}) NOT to trigger provenance takeover",
+            f.rule_id,
+            f.severity,
+            f.confidence
+        );
+        assert!(
+            !has_hard_compromise_invariant_in_findings(&unattested, slice),
+            "expected {} ({:?}/{:?}) NOT to trip Layer 1",
+            f.rule_id,
+            f.severity,
+            f.confidence
+        );
+    }
+}
+
+#[test]
+fn reconcile_post_provenance_restores_deescalated_findings_and_upgrades_takeover() {
+    use antibluff_core::{
+        ArtifactFile, Confidence, DetectionEngine, ExtractedArtifact, FileKind, Severity,
+        ThreatCategory,
+    };
+
+    let dir = std::env::temp_dir().join(format!("ab-tp-prov-restore-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let pkg = dir.join("package.json");
+    let manifest = serde_json::json!({
+        "name": "@google/jules",
+        "repository": { "type": "git", "url": "git+https://github.com/google-labs-code/jules-awesome-list.git" },
+        "homepage": "https://jules.google",
+        "scripts": { "postinstall": "node install.js" }
+    });
+    fs::write(&pkg, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    let install_js = dir.join("install.js");
+    fs::write(
+        &install_js,
+        "const https = require('https');\nhttps.get('https://jules.google/bin/jules');\n",
+    )
+    .unwrap();
+
+    let artifact = ExtractedArtifact {
+        target: antibluff_core::TargetSpec::parse("npm:@google/jules").unwrap(),
+        resolved_name: "@google/jules".to_string(),
+        resolved_version: "1.0.1".to_string(),
+        download_urls: vec![],
+        archive_sha256: String::new(),
+        extract_dir: dir.clone(),
+        files: vec![
+            ArtifactFile {
+                relative_path: "package/package.json".to_string(),
+                absolute_path: pkg.clone(),
+                size_bytes: fs::metadata(&pkg).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::ManifestJson,
+            },
+            ArtifactFile {
+                relative_path: "package/install.js".to_string(),
+                absolute_path: install_js.clone(),
+                size_bytes: fs::metadata(&install_js).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::JavaScript,
+            },
+        ],
+        dependencies: vec![],
+        metadata: Default::default(),
+    };
+
+    let mut out = crate::StaticScanOutput::default();
+    let mut hook = mock_finding(
+        "MANIFEST-NPM-HOOK-001",
+        "Package executes postinstall script",
+        Severity::Medium,
+        Confidence::High,
+        DetectionEngine::ManifestAudit,
+    );
+    hook.category = ThreatCategory::InstallHookExecution;
+    hook.file_path = Some("package/package.json".to_string());
+    hook.file_kind = Some(FileKind::ManifestJson);
+
+    let mut rce = mock_finding(
+        "AST-TAINT-RCE-001",
+        "Download and execute in install.js",
+        Severity::Critical,
+        Confidence::High,
+        DetectionEngine::AstTaint,
+    );
+    rce.category = ThreatCategory::BackdoorObfuscation;
+    rce.file_path = Some("package/install.js".to_string());
+    rce.file_kind = Some(FileKind::JavaScript);
+
+    out.findings.push(hook);
+    out.findings.push(rce);
+
+    assert!(verify_trusted_provider_findings(&artifact, &mut out).is_some());
+    assert_eq!(out.trusted_provider_deescalations.len(), 2);
+    assert_eq!(out.findings[0].confidence, Confidence::Low);
+    assert_eq!(out.findings[1].confidence, Confidence::Low);
+
+    // Stage 3b appends unattested publisher-change and hook-introduced signals (graded Medium/Medium
+    // initially because Stage-2 findings were temporarily de-escalated to Low).
+    let mut pub_change = mock_finding(
+        "PROVENANCE-PUBLISHER-CHANGE-001",
+        "Release Published by an Account Not Among Previous Maintainers",
+        Severity::Medium,
+        Confidence::Medium,
+        DetectionEngine::ManifestAudit,
+    );
+    pub_change.category = ThreatCategory::SupplyChainProvenance;
+    pub_change.file_path = None;
+    let mut hook_intro = mock_finding(
+        "PROVENANCE-HOOK-INTRODUCED-001",
+        "Install Lifecycle Hook Added Since Previous Release",
+        Severity::Medium,
+        Confidence::Medium,
+        DetectionEngine::ManifestAudit,
+    );
+    hook_intro.category = ThreatCategory::SupplyChainProvenance;
+    hook_intro.file_path = None;
+    out.findings.push(pub_change);
+    out.findings.push(hook_intro);
+
+    let reconciled = reconcile_trusted_provider_post_provenance(
+        &artifact,
+        &mut out.findings,
+        &mut out.trusted_provider_deescalations,
+    );
+    assert!(reconciled.provenance_takeover);
+    assert_eq!(reconciled.findings_restored, 2);
+    assert_eq!(reconciled.provenance_upgraded, 2);
+
+    // Stage-2 findings restored with de-escalation marker stripped.
+    assert_eq!(out.findings[0].confidence, Confidence::High);
+    assert_eq!(out.findings[1].confidence, Confidence::High);
+    assert!(!out.findings[0].description.contains("[trusted-provider:"));
+    assert!(!out.findings[1].description.contains("[trusted-provider:"));
+
+    // Corroborated provenance takeover signals upgraded to High/Medium.
+    assert_eq!(out.findings[2].severity, Severity::High);
+    assert_eq!(out.findings[3].severity, Severity::High);
+
+    // Second reconciliation is idempotent.
+    let second = reconcile_trusted_provider_post_provenance(
+        &artifact,
+        &mut out.findings,
+        &mut out.trusted_provider_deescalations,
+    );
+    assert!(second.provenance_takeover);
+    assert_eq!(second.findings_restored, 0);
+    assert_eq!(second.provenance_upgraded, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reconcile_post_provenance_preserves_deescalation_when_attested() {
+    use antibluff_core::{
+        ArtifactFile, Confidence, DetectionEngine, ExtractedArtifact, FileKind, Severity,
+        ThreatCategory,
+    };
+
+    let dir = std::env::temp_dir().join(format!("ab-tp-prov-attested-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let pkg = dir.join("package.json");
+    let manifest = serde_json::json!({
+        "name": "@google/jules",
+        "repository": { "type": "git", "url": "git+https://github.com/google-labs-code/jules-awesome-list.git" },
+        "homepage": "https://jules.google",
+        "scripts": { "postinstall": "node install.js" }
+    });
+    fs::write(&pkg, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    let install_js = dir.join("install.js");
+    fs::write(&install_js, "console.log('verified setup');\n").unwrap();
+
+    let mut artifact = ExtractedArtifact {
+        target: antibluff_core::TargetSpec::parse("npm:@google/jules").unwrap(),
+        resolved_name: "@google/jules".to_string(),
+        resolved_version: "1.0.2".to_string(),
+        download_urls: vec![],
+        archive_sha256: String::new(),
+        extract_dir: dir.clone(),
+        files: vec![
+            ArtifactFile {
+                relative_path: "package/package.json".to_string(),
+                absolute_path: pkg.clone(),
+                size_bytes: fs::metadata(&pkg).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::ManifestJson,
+            },
+            ArtifactFile {
+                relative_path: "package/install.js".to_string(),
+                absolute_path: install_js.clone(),
+                size_bytes: fs::metadata(&install_js).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::JavaScript,
+            },
+        ],
+        dependencies: vec![],
+        metadata: Default::default(),
+    };
+    artifact
+        .metadata
+        .insert("provenance_attested".to_string(), serde_json::json!(true));
+
+    let mut out = crate::StaticScanOutput::default();
+    let mut hook = mock_finding(
+        "MANIFEST-NPM-HOOK-001",
+        "Package executes postinstall script",
+        Severity::Medium,
+        Confidence::High,
+        DetectionEngine::ManifestAudit,
+    );
+    hook.category = ThreatCategory::InstallHookExecution;
+    hook.file_path = Some("package/package.json".to_string());
+    out.findings.push(hook);
+
+    assert!(verify_trusted_provider_findings(&artifact, &mut out).is_some());
+    assert_eq!(out.findings[0].confidence, Confidence::Low);
+
+    let mut hook_intro = mock_finding(
+        "PROVENANCE-HOOK-INTRODUCED-001",
+        "Install Lifecycle Hook Added Since Previous Release",
+        Severity::Medium,
+        Confidence::Medium,
+        DetectionEngine::ManifestAudit,
+    );
+    hook_intro.category = ThreatCategory::SupplyChainProvenance;
+    out.findings.push(hook_intro);
+
+    let reconciled = reconcile_trusted_provider_post_provenance(
+        &artifact,
+        &mut out.findings,
+        &mut out.trusted_provider_deescalations,
+    );
+    assert!(!reconciled.provenance_takeover);
+    assert_eq!(reconciled.findings_restored, 0);
+    assert_eq!(out.findings[0].confidence, Confidence::Low);
+    let _ = fs::remove_dir_all(&dir);
+}

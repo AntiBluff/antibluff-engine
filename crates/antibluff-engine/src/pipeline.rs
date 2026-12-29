@@ -56,7 +56,7 @@ impl ScanPipeline {
         let mut all_slices: Vec<SuspiciousSlice> = Vec::new();
 
         // Stages 1 & 2: CVE lookup + static analysis
-        let cve_static = self
+        let mut cve_static = self
             .run_cve_and_static_stages(
                 &artifact,
                 options,
@@ -81,24 +81,14 @@ impl ScanPipeline {
             )
             .await?;
 
-        if cve_static.trusted_provider.is_some() {
-            let lowered =
-                antibluff_static::trusted_providers::deescalate_trusted_provider_binary_findings(
-                    &artifact,
-                    &mut all_findings,
-                );
-            if lowered > 0 {
-                timings.insert(
-                    "trusted_provider_binary_deescalated".to_string(),
-                    lowered as u64,
-                );
-                tracing::info!(
-                    "{} is a verified trusted provider with no hard compromise invariants: {} low/medium binary/Ghidra capability finding(s) lowered to Low confidence",
-                    target_label,
-                    lowered
-                );
-            }
-        }
+        self.reconcile_post_binary_trusted_provider(
+            &artifact,
+            &target_label,
+            cve_static.trusted_provider.is_some(),
+            &mut all_findings,
+            &mut cve_static.trusted_provider_deescalations,
+            &mut timings,
+        );
 
         // Stage 3b: Registry provenance & release diffing
         if options.enable_static {
@@ -112,6 +102,15 @@ impl ScanPipeline {
             )
             .await;
         }
+
+        let provenance_takeover = self.reconcile_post_provenance_trusted_provider(
+            &artifact,
+            &target_label,
+            cve_static.trusted_provider.is_some(),
+            &mut all_findings,
+            &mut cve_static.trusted_provider_deescalations,
+            &mut timings,
+        );
 
         stamp_finding_file_kinds(&mut all_findings, &artifact);
 
@@ -129,12 +128,16 @@ impl ScanPipeline {
 
         // Stage 4: Semantic audit on the primary artifact
         let mut slices_count = all_slices.len();
-        let trusted_summary = cve_static.trusted_provider.as_ref().map(|tp| {
-            format!(
-                "YES ({} | identity={} | proof={})",
-                tp.provider_name, tp.matched_identity, tp.verification_proof
-            )
-        });
+        let trusted_summary = if provenance_takeover {
+            None
+        } else {
+            cve_static.trusted_provider.as_ref().map(|tp| {
+                format!(
+                    "YES ({} | identity={} | proof={})",
+                    tp.provider_name, tp.matched_identity, tp.verification_proof
+                )
+            })
+        };
         let mut llm_used = self
             .run_semantic_stage(
                 SemanticStageInput {

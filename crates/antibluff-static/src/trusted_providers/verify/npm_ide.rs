@@ -4,7 +4,7 @@ use super::urls::{extract_repo_slug, extract_url_host, host_matches_trusted_doma
 use crate::trusted_providers::catalogs::{IdeExtensionCatalog, NpmCatalog, VerifiedProviderMatch};
 use serde_json::Value;
 
-pub(super) fn verify_npm_manifest(
+pub(in crate::trusted_providers) fn verify_npm_manifest(
     doc: &Value,
     catalog: &NpmCatalog,
 ) -> Option<VerifiedProviderMatch> {
@@ -102,7 +102,7 @@ pub(super) fn verify_npm_manifest(
     None
 }
 
-pub(super) fn verify_ide_extension_manifest(
+pub(in crate::trusted_providers) fn verify_ide_extension_manifest(
     doc: &Value,
     catalog: &IdeExtensionCatalog,
 ) -> Option<VerifiedProviderMatch> {

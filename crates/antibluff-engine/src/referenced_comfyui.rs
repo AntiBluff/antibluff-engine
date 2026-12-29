@@ -122,7 +122,7 @@ impl ScanPipeline {
         let mut ref_timings = BTreeMap::new();
         let mut ref_usage = ScanUsage::default();
 
-        let cve_static = self
+        let mut cve_static = self
             .run_cve_and_static_stages(
                 &ref_artifact,
                 options,
@@ -144,6 +144,14 @@ impl ScanPipeline {
                 &mut ref_timings,
             )
             .await?;
+        self.reconcile_post_binary_trusted_provider(
+            &ref_artifact,
+            &label,
+            cve_static.trusted_provider.is_some(),
+            &mut ref_findings,
+            &mut cve_static.trusted_provider_deescalations,
+            &mut ref_timings,
+        );
         self.run_provenance_stage(
             &ref_artifact,
             options,
@@ -153,16 +161,20 @@ impl ScanPipeline {
             &mut ref_timings,
         )
         .await;
+        let provenance_takeover = self.reconcile_post_provenance_trusted_provider(
+            &ref_artifact,
+            &label,
+            cve_static.trusted_provider.is_some(),
+            &mut ref_findings,
+            &mut cve_static.trusted_provider_deescalations,
+            &mut ref_timings,
+        );
         stamp_finding_file_kinds(&mut ref_findings, &ref_artifact);
 
         let is_repo = ref_target.kind == ComfyReferencedKind::CustomNodeRepo;
         ref_findings.retain(|f| {
             if is_repo && f.rule_id == "COMFYUI-CUSTOM-NODE-RISK-001" {
-                let path_lower = f
-                    .file_path
-                    .as_deref()
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
+                let path_lower = f.file_path.as_deref().unwrap_or("").to_ascii_lowercase();
                 if path_lower.contains("example_workflows/")
                     || path_lower.contains("/examples/")
                     || path_lower.starts_with("examples/")
@@ -176,12 +188,16 @@ impl ScanPipeline {
         });
 
         let slices_count = ref_slices.len();
-        let trusted_summary = cve_static.trusted_provider.as_ref().map(|tp| {
-            format!(
-                "YES ({} | identity={} | proof={})",
-                tp.provider_name, tp.matched_identity, tp.verification_proof
-            )
-        });
+        let trusted_summary = if provenance_takeover {
+            None
+        } else {
+            cve_static.trusted_provider.as_ref().map(|tp| {
+                format!(
+                    "YES ({} | identity={} | proof={})",
+                    tp.provider_name, tp.matched_identity, tp.verification_proof
+                )
+            })
+        };
         let llm_used = self
             .run_semantic_stage(
                 SemanticStageInput {
