@@ -24,7 +24,10 @@ mod vscode;
 use comfyui::*;
 use cursor::*;
 use figma::*;
-use helpers::{depth, file_name, finding, locate, read_json, read_text, root_most, slice};
+use helpers::{
+    depth, file_name, finding, locate, locate_suspicious_endpoint, read_json, read_text, root_most,
+    slice, strip_js_comments,
+};
 use insomnia::*;
 use neovim::*;
 use obsidian::*;
