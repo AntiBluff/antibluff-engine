@@ -335,6 +335,7 @@ pub fn has_hard_compromise_invariant_in_findings(
             || (rid == "MANIFEST-IDENTITY-MISMATCH-001" && f.severity == Severity::Critical)
             || (rid == "AST-PARAM-EXFIL-001" && f.severity >= Severity::High)
             || (rid == "MANIFEST-NPM-HOOK-001" && f.severity == Severity::Critical)
+            || (rid == "MANIFEST-BREW-HOOK-001" && f.severity == Severity::Critical)
         {
             return true;
         }

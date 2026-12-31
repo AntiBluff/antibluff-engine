@@ -142,6 +142,7 @@ pub fn evidence_class(f: &Finding) -> EvidenceClass {
     }
     match rid {
         "MANIFEST-NPM-HOOK-001"
+        | "MANIFEST-BREW-HOOK-001"
         | "MANIFEST-PYPI-PTH-001"
         | "AST-INSTALL-EXEC-001"
         | "AST-TOPLEVEL-EXEC-001" => EvidenceClass::InstallHook,

@@ -180,6 +180,13 @@ impl StaticAnalyzer {
             .suspicious_slices
             .append(&mut hollow_out.suspicious_slices);
 
+        // Homebrew formula / cask manifests (`formula/*.rb`, `cask/*.rb`, `cask_metadata.json`)
+        let mut brew_out = manifests::analyze_homebrew_manifest(artifact);
+        combined.findings.append(&mut brew_out.findings);
+        combined
+            .suspicious_slices
+            .append(&mut brew_out.suspicious_slices);
+
         // Editor / tool plugin ecosystems (Obsidian, Figma, Insomnia, Oh My Zsh, ComfyUI custom nodes):
         // manifest capabilities correlated with the code they point at, plus zsh source-time rules.
         let mut plugin_out = plugins::analyze_plugin_artifact(artifact);

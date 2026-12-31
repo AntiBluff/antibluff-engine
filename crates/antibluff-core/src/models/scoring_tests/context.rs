@@ -265,3 +265,53 @@ fn comfyui_env_mutation_classifies_as_manifest_anomaly_and_stays_low_risk() {
     assert_eq!(verdict, RiskVerdict::LowRisk);
     assert!(score > 0 && score < 35, "score={score}");
 }
+
+#[test]
+fn homebrew_manifest_rules_map_to_expected_evidence_classes() {
+    let hook = at(
+        finding(
+            "MANIFEST-BREW-HOOK-001",
+            "Homebrew `postflight` Lifecycle Shell Hook",
+            Severity::Critical,
+            Confidence::High,
+            ThreatCategory::InstallHookExecution,
+        ),
+        "cask/evil.rb",
+        8,
+        12,
+        DetectionEngine::ManifestAudit,
+    );
+    let url = at(
+        finding(
+            "MANIFEST-BREW-UNVERIFIED-URL-001",
+            "Homebrew Manifest Downloads From Suspicious Raw-IP or Paste/Tunnel Host",
+            Severity::High,
+            Confidence::High,
+            ThreatCategory::SupplyChainProvenance,
+        ),
+        "cask/evil.rb",
+        4,
+        4,
+        DetectionEngine::ManifestAudit,
+    );
+    let persist = at(
+        finding(
+            "MANIFEST-BREW-PERSIST-001",
+            "Homebrew Manifest Installs OS Persistence (`launchctl` / LaunchAgent)",
+            Severity::High,
+            Confidence::High,
+            ThreatCategory::Persistence,
+        ),
+        "cask/evil.rb",
+        10,
+        10,
+        DetectionEngine::ManifestAudit,
+    );
+
+    assert_eq!(evidence_class(&hook), EvidenceClass::InstallHook);
+    assert_eq!(evidence_class(&url), EvidenceClass::ManifestAnomaly);
+    assert_eq!(evidence_class(&persist), EvidenceClass::ManifestAnomaly);
+
+    let (_score, verdict) = ScanReport::compute_score_and_verdict(&[hook, url]);
+    assert_eq!(verdict, RiskVerdict::MaliciousOrCritical);
+}

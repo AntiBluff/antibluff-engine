@@ -156,6 +156,7 @@ where
 
 mod extension_manifest;
 mod hollow;
+mod homebrew;
 mod identity;
 mod imports_verification;
 mod npm_deps;
@@ -168,6 +169,7 @@ mod vsix;
 
 pub(crate) use extension_manifest::*;
 pub(crate) use hollow::*;
+pub(crate) use homebrew::*;
 pub(crate) use identity::*;
 use imports_verification::*;
 pub(crate) use npm_deps::*;
