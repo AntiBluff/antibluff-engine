@@ -72,6 +72,9 @@ Pre-AST behavioral composites also catch detached background spawns, self-mutati
 - `MANIFEST-PYPI-STEALER-DEPS-001` — Browser/Discord/Roblox stealer toolkit dependency combos, Python stdlib modules listed in `Requires-Dist` (High/High), and cloned PyPI wildcard-import wrappers (`from <dep> import *` in `__init__.py`, Critical/High).
 - `MANIFEST-PYPI-PTH-001` (CRITICAL) — Executable `import` lines with exec/network/decode in `.pth` files (exempts standard shims).
 - `MANIFEST-PYC-TAMPER-001` (CRITICAL) — `.pyc` bytecode containing dangerous primitives absent from sibling `.py` source.
+- `MANIFEST-BREW-UNVERIFIED-URL-001` — Homebrew formula/cask (`formula/*.rb`, `cask/*.rb`, `cask_metadata.json`) downloading from raw-IP/OAST/paste hosts (High), plaintext HTTP with `sha256 :no_check` (High), or unverified tap `sha256 :no_check` / plaintext HTTP (Medium).
+- `MANIFEST-BREW-HOOK-001` — Homebrew `preflight`, `postflight`, `uninstall_preflight`, `uninstall_postflight`, or `def post_install` shell/system hooks (Critical for download-and-execute/decode/credential/C2, High for sudo/curl/quarantine-strip/persistence, Medium for general shell exec; pure Ruby directory/symlink setup is ignored).
+- `MANIFEST-BREW-PERSIST-001` — Homebrew `service do` / `def plist` daemon definitions (High if shell/network/temp-path, Medium otherwise) and explicit `launchctl load`/`bootstrap`/`submit`/`enable`, `LaunchAgents`/`LaunchDaemons`, `crontab`, or shell RC persistence (High; `uninstall launchctl:` cleanup is ignored).
 - `MANIFEST-EXTRACT-INCOMPLETE-001` (non-scoring diagnostic) — Registry metadata promises files that extraction missed.
 
 ### Browser Extensions (`manifest.json` MV2/MV3)
