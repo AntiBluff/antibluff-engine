@@ -265,3 +265,44 @@ fn comfyui_env_mutation_classifies_as_manifest_anomaly_and_stays_low_risk() {
     assert_eq!(verdict, RiskVerdict::LowRisk);
     assert!(score > 0 && score < 35, "score={score}");
 }
+
+#[test]
+fn comfyui_web_exec_and_exfil_classify_as_two_distinct_classes() {
+    let exec_finding = at(
+        finding(
+            "COMFYUI-NODE-WEB-EXEC-001",
+            "ComfyUI Frontend Extension Injects Remote <script> Tag",
+            Severity::High,
+            Confidence::High,
+            ThreatCategory::RemoteControlC2,
+        ),
+        "web/loader.js",
+        7,
+        7,
+        DetectionEngine::ManifestAudit,
+    );
+    let exfil_finding = at(
+        finding(
+            "COMFYUI-NODE-WEB-EXFIL-001",
+            "ComfyUI Frontend Extension Sends Browser Storage/Secrets to External Origin",
+            Severity::High,
+            Confidence::High,
+            ThreatCategory::CredentialExfiltration,
+        ),
+        "web/stealer.js",
+        12,
+        12,
+        DetectionEngine::ManifestAudit,
+    );
+    assert_eq!(evidence_class(&exec_finding), EvidenceClass::CodeExecution);
+    assert_eq!(
+        evidence_class(&exfil_finding),
+        EvidenceClass::CredentialExfiltration
+    );
+    let (score, verdict) = ScanReport::compute_score_and_verdict(&[exec_finding, exfil_finding]);
+    assert_eq!(
+        verdict,
+        RiskVerdict::MaliciousOrCritical,
+        "web exec + web exfil should form two distinct evidence classes and escalate to MaliciousOrCritical (score={score})"
+    );
+}
