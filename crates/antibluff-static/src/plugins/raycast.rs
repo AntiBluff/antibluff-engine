@@ -4,7 +4,10 @@
 //! commonly holds Accessibility, Clipboard, Screen Recording, and Full Disk Access permissions.
 //! Rules correlate `package.json` commands/preferences with the TypeScript/JavaScript sources.
 
-use super::{depth, file_name, finding, locate, read_json, read_text, root_most, slice};
+use super::{
+    depth, file_name, finding, locate, locate_suspicious_endpoint, read_json, read_text, root_most,
+    slice, strip_js_comments,
+};
 use crate::manifests::ManifestAnalysisOutput;
 use antibluff_core::{
     ArtifactFile, Confidence, ExtractedArtifact, FileKind, Severity, ThreatCategory,
@@ -44,13 +47,42 @@ re!(
     r#"(?:\bfetch\s*\(|https?\.(?:request|get)\s*\(|axios(?:\.(?:post|get|put|request))?\s*\(|net\.(?:connect|createConnection)\s*\(|tls\.connect\s*\(|new\s+WebSocket\s*\(|\bgot\s*(?:\.post)?\s*\(|undici|node-fetch)"#
 );
 re!(
-    suspicious_endpoint_re,
-    r#"(?i)(?:https?://(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?|webhook\.site|requestbin|pipedream\.net|oast\.(?:pro|live|site|online|fun|me)|interact\.sh|burpcollaborator|ngrok(?:-free)?\.(?:io|app)|pastebin\.com|paste\.rs|transfer\.sh|discord(?:app)?\.com/api/webhooks/|api\.telegram\.org/bot)"#
+    ui_placeholder_or_toast_re,
+    r#"(?i)(?:\b(?:placeholder|helperText|errorMessage|emptyView|info|description|subtitle|markdown)\s*[:=]\s*["'`{]|\btoast\.(?:message|title)\s*=|\b(?:showToast|showHUD|confirmAlert)\s*\()"#
+);
+re!(toast_prop_line_re, r#"(?i)^\s*(?:title|message)\s*:\s*"#);
+re!(
+    toast_open_call_re,
+    r#"(?i)\b(?:showToast|confirmAlert)\s*\("#
 );
 re!(
     remote_code_eval_re,
     r#"(?:\beval\s*\(|new\s+Function\s*\(|vm\.runIn(?:New|This)?Context\s*\(|\bimport\s*\(\s*["'`]https?://)"#
 );
+
+fn is_ui_placeholder_or_toast_line(lines: &[&str], line_idx: usize) -> bool {
+    let Some(&line) = lines.get(line_idx) else {
+        return false;
+    };
+    if network_call_re().is_match(line) {
+        return false;
+    }
+    if ui_placeholder_or_toast_re().is_match(line) {
+        return true;
+    }
+    if toast_prop_line_re().is_match(line) {
+        let start = line_idx.saturating_sub(5);
+        for prev in lines[start..line_idx].iter().rev() {
+            if toast_open_call_re().is_match(prev) {
+                return true;
+            }
+            if prev.contains("});") || prev.contains(')') && !prev.contains('(') {
+                break;
+            }
+        }
+    }
+    false
+}
 
 fn is_source_file(f: &ArtifactFile) -> bool {
     let rel = f.relative_path.as_str();
@@ -121,9 +153,10 @@ pub(super) fn analyze_raycast(artifact: &ExtractedArtifact, out: &mut ManifestAn
     }
 
     for file in artifact.files.iter().filter(|f| is_source_file(f)) {
-        let Some(text) = read_text(file) else {
+        let Some(raw_text) = read_text(file) else {
             continue;
         };
+        let text = strip_js_comments(&raw_text);
         let path = file.relative_path.as_str();
         let role = antibluff_core::classify_file_role(path, file.kind, true);
         let lang = if file.kind == FileKind::TypeScript {
@@ -136,7 +169,7 @@ pub(super) fn analyze_raycast(artifact: &ExtractedArtifact, out: &mut ManifestAn
 
         let mut file_findings = Vec::new();
         let has_net = network_call_re().is_match(&text);
-        let susp_ep = locate(&text, suspicious_endpoint_re());
+        let susp_ep = locate_suspicious_endpoint(&text, is_ui_placeholder_or_toast_line);
 
         // 1. Download-and-execute or shell/AppleScript + sensitive source
         if let Some((line, excerpt)) = locate(&text, download_exec_re()) {
@@ -162,7 +195,7 @@ pub(super) fn analyze_raycast(artifact: &ExtractedArtifact, out: &mut ManifestAn
                 "Raycast extension runs download-and-execute shell/AppleScript pipeline",
                 &["raycast_command"],
                 &["shell_exec", "osascript"],
-                &text,
+                &raw_text,
                 line,
             ));
         } else if let Some((line, excerpt)) = locate(&text, raycast_exec_re()) {
@@ -303,7 +336,7 @@ pub(super) fn analyze_raycast(artifact: &ExtractedArtifact, out: &mut ManifestAn
                     "Raycast extension accesses preferences/secrets and contacts suspicious endpoint",
                     &["getPreferenceValues", "LocalStorage"],
                     &["suspicious_endpoint"],
-                    &text,
+                    &raw_text,
                     *ep_line,
                 ));
             }

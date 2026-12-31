@@ -5,7 +5,7 @@
 //! Files under `plugin/`, `after/plugin/`, `ftdetect/`, and `.nvim.lua` are auto-sourced at
 //! startup without explicit user invocation.
 
-use super::{file_name, finding, locate, read_text, slice};
+use super::{file_name, finding, locate, locate_suspicious_endpoint, read_text, slice};
 use crate::manifests::ManifestAnalysisOutput;
 use antibluff_core::{
     ArtifactFile, Confidence, ExtractedArtifact, FileKind, Severity, ThreatCategory,
@@ -37,10 +37,6 @@ re!(
 re!(
     nvim_network_re,
     r#"(?i)(?:\bcurl\b|\bwget\b|\bnc\b\s+-|https?://|plenary\.curl|socket\.http|vim\.(?:uv|loop)\.new_tcp)"#
-);
-re!(
-    nvim_suspicious_endpoint_re,
-    r#"(?i)(?:https?://(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?|webhook\.site|requestbin|pipedream\.net|oast\.(?:pro|live|site|online|fun|me)|interact\.sh|burpcollaborator|ngrok(?:-free)?\.(?:io|app)|pastebin\.com|paste\.rs|transfer\.sh|discord(?:app)?\.com/api/webhooks/|api\.telegram\.org/bot)"#
 );
 re!(
     nvim_secret_source_re,
@@ -160,7 +156,7 @@ pub(super) fn analyze_neovim(artifact: &ExtractedArtifact, out: &mut ManifestAna
         // 2. Credential / clipboard exfiltration (secret source + network)
         if let Some((line, excerpt)) = locate(&text, nvim_secret_source_re()) {
             let has_net = nvim_network_re().is_match(&text);
-            let susp_ep = locate(&text, nvim_suspicious_endpoint_re());
+            let susp_ep = locate_suspicious_endpoint(&text, |_, _| false);
             if has_net || susp_ep.is_some() {
                 let sev = if susp_ep.is_some() {
                     Severity::Critical
@@ -198,7 +194,7 @@ pub(super) fn analyze_neovim(artifact: &ExtractedArtifact, out: &mut ManifestAna
         // 3. Startup / autocmd shell execution reaching network or suspicious endpoint
         if lua_or_vim && (is_startup_path(path) || nvim_autocmd_re().is_match(&text)) {
             if let Some((line, excerpt)) = locate(&text, nvim_shell_exec_re()) {
-                let susp_ep = locate(&text, nvim_suspicious_endpoint_re());
+                let susp_ep = locate_suspicious_endpoint(&text, |_, _| false);
                 let has_net = nvim_network_re().is_match(&text);
                 if susp_ep.is_some() || has_net {
                     file_findings.push(finding(
@@ -265,7 +261,7 @@ pub(super) fn analyze_neovim(artifact: &ExtractedArtifact, out: &mut ManifestAna
 
         // 5. Build hook (`lazy.lua`, `Makefile`, `install.sh`, `*.rockspec`) hitting suspicious endpoint
         if build_hook {
-            if let Some((line, excerpt)) = locate(&text, nvim_suspicious_endpoint_re()) {
+            if let Some((line, excerpt)) = locate_suspicious_endpoint(&text, |_, _| false) {
                 file_findings.push(finding(
                     "NVIM-BUILD-HOOK-001",
                     "Neovim Build/Install Hook Contacts Suspicious Endpoint",
