@@ -62,6 +62,8 @@ const BUILTIN_RULES: &[(&str, &str, &str)] = &[
     ("COMFYUI-NODE-ROUTE-TRAVERSAL-001", "HIGH", "ComfyUI PromptServer HTTP route reading/writing files from request input without a path containment check"),
     ("COMFYUI-NODE-UNSAFE-LOAD-001", "HIGH", "ComfyUI custom node calling `torch.load` without `weights_only=True` or using `pickle`/`dill`/`marshal`"),
     ("COMFYUI-NODE-ENV-MUTATION-001", "MEDIUM/LOW", "ComfyUI custom node mutating global `sys.path`, overriding `sys.modules`, or monkey-patching core ComfyUI modules (`comfy.*`, `folder_paths`, `nodes`, `server`, `execution`)"),
+    ("COMFYUI-NODE-WEB-EXEC-001", "CRITICAL/HIGH/MEDIUM", "ComfyUI `WEB_DIRECTORY` frontend JS injecting remote `<script>` tags, running remote `import(\"https://...\")`, or calling dynamic `eval`/`new Function`"),
+    ("COMFYUI-NODE-WEB-EXFIL-001", "CRITICAL/HIGH/MEDIUM", "ComfyUI `WEB_DIRECTORY` frontend JS reading `localStorage`, `document.cookie`, or API-key inputs and sending them to an external non-local origin"),
     ("MANIFEST-EXT-COOKIES-001", "HIGH", "Browser extension requesting cookies + a universal host pattern"),
     ("MANIFEST-EXT-DEBUGGER-001", "CRITICAL", "Browser extension requesting the Chrome DevTools debugger permission"),
     ("MANIFEST-EXT-NATIVE-001", "HIGH", "Browser extension requesting nativeMessaging"),

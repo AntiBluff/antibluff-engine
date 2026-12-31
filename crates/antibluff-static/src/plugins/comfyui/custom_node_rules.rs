@@ -403,7 +403,7 @@ impl ComfyCoreImports {
 }
 
 /// Return 1-based `(line_number, code_without_comments_or_docstrings)` pairs for Python source.
-fn active_python_lines(text: &str) -> Vec<(usize, String)> {
+pub(super) fn active_python_lines(text: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut triple_delim: Option<u8> = None;
 

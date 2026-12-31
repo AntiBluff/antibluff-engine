@@ -4,6 +4,7 @@ mod custom_node_rules;
 mod parser;
 mod png;
 mod refs;
+mod web_rules;
 mod workflow_rules;
 
 pub use refs::{extract_comfyui_referenced_targets, ComfyReferencedKind, ComfyReferencedTarget};
@@ -88,9 +89,11 @@ pub fn is_comfyui_artifact(artifact: &ExtractedArtifact) -> bool {
     custom_node_rules::is_comfyui_custom_node_pack(artifact)
 }
 
-/// Run ComfyUI custom-node Python checks (`install.py`, `PromptServer` routes, unsafe `torch.load`).
+/// Run ComfyUI custom-node Python checks (`install.py`, `PromptServer` routes, unsafe `torch.load`)
+/// and frontend `WEB_DIRECTORY` JavaScript extension checks.
 pub(super) fn analyze_comfyui(artifact: &ExtractedArtifact, out: &mut ManifestAnalysisOutput) {
     if custom_node_rules::is_comfyui_custom_node_pack(artifact) {
         custom_node_rules::analyze_custom_node_pack(artifact, out);
+        web_rules::analyze_custom_node_web_extensions(artifact, out);
     }
 }
