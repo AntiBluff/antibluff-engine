@@ -46,6 +46,7 @@ pub(crate) fn has_stage2_hard_invariant_malware(findings: &[Finding]) -> bool {
                     | "MANIFEST-NPM-URLDEP-001"
                     | "MANIFEST-NPM-HOOK-001"
                     | "MANIFEST-IDE-CONFIG-001"
+                    | "MANIFEST-CLAUDE-HOOK-001"
             )
     })
 }

@@ -4,7 +4,9 @@
 mod embedded;
 mod filters;
 
-use super::skill_files::analyze_ai_skill_or_mcp_file;
+use super::skill_files::{
+    analyze_ai_skill_or_mcp_file, analyze_claude_settings, is_claude_settings_path,
+};
 use super::{ast_taint, deobfuscate, manifests};
 use crate::{StaticAnalyzer, StaticScanOutput};
 use antibluff_core::{ArtifactFile, FileRole};
@@ -88,6 +90,22 @@ impl StaticAnalyzer {
             let mut m = manifests::analyze_python_pth(&file.relative_path, &text);
             out.findings.append(&mut m.findings);
             out.suspicious_slices.append(&mut m.suspicious_slices);
+        } else if is_claude_settings_path(&lower_rel) {
+            let mut claude_out = StaticScanOutput::default();
+            analyze_claude_settings(&file.relative_path, &text, &mut claude_out);
+            let role = role_override.unwrap_or_else(|| {
+                antibluff_core::classify_file_role(
+                    &file.relative_path,
+                    antibluff_core::FileKind::TextOrConfig,
+                    true,
+                )
+            });
+            if role.is_non_delivery() {
+                ast_taint::cap_findings_for_non_delivery_role(&mut claude_out.findings, role);
+            }
+            out.findings.append(&mut claude_out.findings);
+            out.suspicious_slices
+                .append(&mut claude_out.suspicious_slices);
         }
 
         // 3. Multi-layer de-obfuscation + re-scanning decoded buffers with YARA & AST

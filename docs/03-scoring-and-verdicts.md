@@ -38,7 +38,7 @@ $$\text{points} = \left\lfloor \frac{\text{severity\_weight} \times \text{confid
 | `Vulnerability` | `KnownCve`, `ZeroDayVulnerability` |
 | `MaliciousAdvisory` | `OSV-MAL-*`, `ThreatCategory::MaliciousAdvisory` |
 | `HardInvariant` | Any non-`Vulnerability`, non-`MaliciousAdvisory` finding passing `is_hard_invariant` |
-| `InstallHook` | `MANIFEST-NPM-HOOK-001`, `MANIFEST-PYPI-PTH-001`, `AST-INSTALL-EXEC-001`, `AST-TOPLEVEL-EXEC-001` |
+| `InstallHook` | `MANIFEST-NPM-HOOK-001`, `MANIFEST-CLAUDE-HOOK-001` (lifecycle hooks), `MANIFEST-PYPI-PTH-001`, `AST-INSTALL-EXEC-001`, `AST-TOPLEVEL-EXEC-001` |
 | `Obfuscation` | `DEOBF-*` (non-hard) |
 | `CredentialExfiltration` | `AST-TAINT-EXFIL-001`, `AST-PARAM-EXFIL-001`, `YARA-CRED-001`, `YARA-EXFIL-001`, `COMFYUI-SECRET-LEAK-001`, `COMFYUI-NODE-WEB-EXFIL-001` |
 | `CodeExecution` | `AST-TAINT-RCE-001`, `AST-DYNAMIC-IMPORT-001`, `AST-PROTOTYPE-POLLUTION-001`, `YARA-C2-001`, `YARA-PERSIST-001`, other `YARA-*`, `COMFYUI-PATH-TRAVERSAL-001`/`CODE-EXEC-NODE`/`REMOTE-URL`/`XSS-INJECTION`/`NODE-*`, and non-exfil/non-obfuscation/non-hook `AST-*`/`OMZ-*` (`AST-*`/`OMZ-*` with `CredentialExfiltration`, `BackdoorObfuscation`, or `AST-*` `InstallHookExecution` map to their respective classes) |

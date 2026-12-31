@@ -1,5 +1,6 @@
 //! File-kind and path classification predicates for per-file static analysis.
 
+use crate::skill_files::is_claude_settings_path;
 use antibluff_core::{ArtifactFile, FileKind};
 
 pub(super) fn is_doc_file(lower_rel: &str) -> bool {
@@ -66,6 +67,7 @@ pub(super) fn should_skip_text_analysis(
         && !lower_rel.ends_with("mcp_config.json")
         && !lower_rel.ends_with("origin.json")
         && !lower_rel.ends_with(".session.json")
+        && !is_claude_settings_path(lower_rel)
         && !lower_rel.ends_with("logo.svg")
         && !(lower_rel.ends_with(".md")
             && (lower_rel.contains("/rules/")
@@ -84,6 +86,7 @@ pub(super) fn should_skip_text_analysis(
         && !lower_rel.ends_with("mcp_config.json")
         && !lower_rel.ends_with("origin.json")
         && !lower_rel.ends_with(".session.json")
+        && !is_claude_settings_path(lower_rel)
     {
         return true;
     }

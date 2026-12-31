@@ -332,6 +332,7 @@ pub fn has_hard_compromise_invariant_in_findings(
                     | "AST-PROTOTYPE-POLLUTION-001"
             )
             || (rid == "MANIFEST-IDE-CONFIG-001" && f.severity >= Severity::Medium)
+            || (rid == "MANIFEST-CLAUDE-HOOK-001" && f.severity >= Severity::High)
             || (rid == "MANIFEST-IDENTITY-MISMATCH-001" && f.severity == Severity::Critical)
             || (rid == "AST-PARAM-EXFIL-001" && f.severity >= Severity::High)
             || (rid == "MANIFEST-NPM-HOOK-001" && f.severity == Severity::Critical)

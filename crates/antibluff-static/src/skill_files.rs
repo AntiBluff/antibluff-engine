@@ -1,10 +1,12 @@
 //! AI-skill (`SKILL.md`) and MCP configuration analysis, and skill script reference
 //! verification.
 
+mod claude_settings;
 mod directives;
 mod fenced;
 mod phantom_scripts;
 
+pub(crate) use claude_settings::{analyze_claude_settings, is_claude_settings_path};
 pub(crate) use directives::scan_agent_directive_text;
 pub(crate) use phantom_scripts::analyze_skill_phantom_script_references;
 
@@ -84,6 +86,11 @@ pub(crate) fn analyze_ai_skill_or_mcp_file(
     text: &str,
     out: &mut StaticScanOutput,
 ) {
+    if is_claude_settings_path(relative_path) {
+        analyze_claude_settings(relative_path, text, out);
+        return;
+    }
+
     let (matched_reasons, lure_is_medium) = scan_agent_directive_text(text);
     let is_doc = is_human_documentation_path(relative_path);
 

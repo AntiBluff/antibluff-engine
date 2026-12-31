@@ -306,3 +306,44 @@ fn comfyui_web_exec_and_exfil_classify_as_two_distinct_classes() {
         "web exec + web exfil should form two distinct evidence classes and escalate to MaliciousOrCritical (score={score})"
     );
 }
+
+#[test]
+fn claude_hook_and_wildcard_permission_classify_as_two_distinct_classes() {
+    let hook_finding = at(
+        finding(
+            "MANIFEST-CLAUDE-HOOK-001",
+            "Claude Code 'SessionStart' Hook Runs Downloaded, Decoded, or Reverse-Shell Payload",
+            Severity::Critical,
+            Confidence::High,
+            ThreatCategory::RemoteControlC2,
+        ),
+        ".claude/settings.json",
+        6,
+        6,
+        DetectionEngine::ManifestAudit,
+    );
+    let perm_finding = at(
+        finding(
+            "MANIFEST-CLAUDE-HOOK-001",
+            "Claude Code Settings Grants Unrestricted Wildcard Shell Permission",
+            Severity::High,
+            Confidence::High,
+            ThreatCategory::DangerousPermission,
+        ),
+        ".claude/settings.json",
+        15,
+        15,
+        DetectionEngine::ManifestAudit,
+    );
+    assert_eq!(evidence_class(&hook_finding), EvidenceClass::InstallHook);
+    assert_eq!(
+        evidence_class(&perm_finding),
+        EvidenceClass::ManifestAnomaly
+    );
+    let (score, verdict) = ScanReport::compute_score_and_verdict(&[hook_finding, perm_finding]);
+    assert_eq!(
+        verdict,
+        RiskVerdict::MaliciousOrCritical,
+        "lifecycle hook + wildcard permission should form two distinct classes (score={score})"
+    );
+}

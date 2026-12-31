@@ -143,6 +143,10 @@ pub fn evidence_class(f: &Finding) -> EvidenceClass {
         };
     }
     match rid {
+        "MANIFEST-CLAUDE-HOOK-001" => match f.category {
+            ThreatCategory::DangerousPermission => EvidenceClass::ManifestAnomaly,
+            _ => EvidenceClass::InstallHook,
+        },
         "MANIFEST-NPM-HOOK-001"
         | "MANIFEST-PYPI-PTH-001"
         | "AST-INSTALL-EXEC-001"
