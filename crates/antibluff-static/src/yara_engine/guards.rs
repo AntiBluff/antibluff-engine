@@ -3,6 +3,8 @@
 use super::comments::find_subslice;
 use super::CompiledYaraRule;
 use antibluff_core::Confidence;
+use regex::Regex;
+use std::sync::OnceLock;
 
 /// Skip source maps, TypeScript declarations, PEM certificates, and pure JSON/data/theme files.
 pub(super) fn should_skip_file(lower_path: &str) -> bool {
@@ -171,6 +173,152 @@ pub(super) fn is_benign_c2_preview(rule_id: &str, preview: &str) -> bool {
         && (preview.contains("github.com/VSCodium/vscodium/releases")
             || preview.contains("update.code.visualstudio.com")
             || preview.contains("base64 -d | bash -l"))
+}
+
+#[derive(Copy, Clone, Eq, PartialEq)]
+enum RegistryEcosystem {
+    PyPi,
+    Npm,
+}
+
+const PYPI_OFFICIAL_REGISTRY_HOSTS: &[&str] = &[
+    "pypi.org",
+    "upload.pypi.org",
+    "test.pypi.org",
+    "files.pythonhosted.org",
+    "pypi.python.org",
+    "testpypi.python.org",
+];
+
+const PYPI_OFFICIAL_DOC_HOSTS: &[&str] = &["packaging.python.org", "docs.python.org"];
+
+const NPM_OFFICIAL_REGISTRY_HOSTS: &[&str] = &[
+    "registry.npmjs.org",
+    "registry.npmjs.com",
+    "npmjs.org",
+    "www.npmjs.org",
+    "npmjs.com",
+    "www.npmjs.com",
+    "registry.yarnpkg.com",
+];
+
+const NPM_OFFICIAL_DOC_HOSTS: &[&str] = &["docs.npmjs.com", "docs.yarnpkg.com"];
+
+const NON_REGISTRY_EXFIL_SINKS: &[&[u8]] = &[
+    b"webhook",
+    b".oast",
+    b"curl ",
+    b"wget ",
+    b"discord",
+    b"telegram",
+    b"ngrok",
+    b"trycloudflare",
+    b"pipedream",
+    b"requestbin",
+    b"beeceptor",
+    b"socket.connect",
+    b"httpconnection(",
+    b"httpsconnection(",
+];
+
+/// Returns true when a `YARA-CRED-001` match is strictly a legitimate ecosystem registry client
+/// (for example a PyPI uploader reading `.pypirc` or an npm client reading `.npmrc`):
+/// - Only `$pypirc` OR only `$npmrc` matched (no SSH keys, cloud creds, cookies, or other stores).
+/// - No non-registry exfiltration sinks (`webhook`, `.oast`, `curl `, `wget `, raw sockets, etc.)
+///   appear outside comments.
+/// - Non-comment code references at least one official registry host for that exact ecosystem,
+///   and every referenced `http(s)://` host in non-comment code belongs to that ecosystem's
+///   official registry or official documentation hosts.
+pub(super) fn is_benign_registry_client_cred_hit(
+    matched_patterns: &[(&str, usize, String)],
+    data: &[u8],
+    lower_data: Option<&[u8]>,
+    comments: &[(usize, usize)],
+) -> bool {
+    if matched_patterns.is_empty() {
+        return false;
+    }
+
+    let ecosystem = if matched_patterns.iter().all(|(id, _, _)| *id == "$pypirc") {
+        RegistryEcosystem::PyPi
+    } else if matched_patterns.iter().all(|(id, _, _)| *id == "$npmrc") {
+        RegistryEcosystem::Npm
+    } else {
+        return false;
+    };
+
+    let Some(low) = lower_data else {
+        return false;
+    };
+
+    let in_comment = |offset: usize| {
+        comments
+            .iter()
+            .any(|&(start, end)| offset >= start && offset < end)
+    };
+
+    if NON_REGISTRY_EXFIL_SINKS
+        .iter()
+        .any(|needle| has_non_comment_subslice(low, comments, needle))
+    {
+        return false;
+    }
+
+    static URL_HOST_RE: OnceLock<Regex> = OnceLock::new();
+    let url_host_re = URL_HOST_RE.get_or_init(|| {
+        Regex::new(r#"(?i)https?://(?:[^/\s'"`<>@]+@)?([A-Za-z0-9.\-\[\]]+)"#)
+            .expect("valid url host regex")
+    });
+
+    let Ok(text) = std::str::from_utf8(data) else {
+        return false;
+    };
+
+    let mut saw_official_registry = false;
+    for caps in url_host_re.captures_iter(text) {
+        let Some(full) = caps.get(0) else {
+            continue;
+        };
+        if in_comment(full.start()) {
+            continue;
+        }
+        let Some(host_match) = caps.get(1) else {
+            return false;
+        };
+        let host = host_match
+            .as_str()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        let (registry_hosts, doc_hosts) = match ecosystem {
+            RegistryEcosystem::PyPi => (PYPI_OFFICIAL_REGISTRY_HOSTS, PYPI_OFFICIAL_DOC_HOSTS),
+            RegistryEcosystem::Npm => (NPM_OFFICIAL_REGISTRY_HOSTS, NPM_OFFICIAL_DOC_HOSTS),
+        };
+        if registry_hosts.contains(&host.as_str()) {
+            saw_official_registry = true;
+        } else if doc_hosts.contains(&host.as_str()) {
+            continue;
+        } else {
+            return false;
+        }
+    }
+
+    saw_official_registry
+}
+
+fn has_non_comment_subslice(haystack: &[u8], comments: &[(usize, usize)], needle: &[u8]) -> bool {
+    let mut from = 0;
+    while from < haystack.len() {
+        let Some(rel) = find_subslice(&haystack[from..], needle) else {
+            return false;
+        };
+        let at = from + rel;
+        let in_comment = comments.iter().any(|&(start, end)| at >= start && at < end);
+        if !in_comment {
+            return true;
+        }
+        from = at + 1;
+    }
+    false
 }
 
 pub(super) fn effective_confidence(

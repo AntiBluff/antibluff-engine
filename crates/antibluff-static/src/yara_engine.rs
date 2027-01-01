@@ -13,7 +13,8 @@ use anyhow::Result;
 use comments::{comment_ranges, find_subslice};
 use guards::{
     effective_confidence, extract_line_and_preview, is_benign_c2_preview,
-    is_inert_reverse_shell_hit, is_persist_vocabulary_hit, should_skip_file, should_skip_rule,
+    is_benign_registry_client_cred_hit, is_inert_reverse_shell_hit, is_persist_vocabulary_hit,
+    should_skip_file, should_skip_rule,
 };
 use regex::bytes::Regex as BytesRegex;
 use std::path::Path;
@@ -164,6 +165,16 @@ impl YaraEngine {
             };
 
             if triggered {
+                if rule.id == "YARA-CRED-001"
+                    && is_benign_registry_client_cred_hit(
+                        &matched_patterns,
+                        data,
+                        lower_data.as_deref(),
+                        &comments,
+                    )
+                {
+                    continue;
+                }
                 let first_line = matched_patterns.first().map(|(_, l, _)| *l);
                 let evidence = matched_patterns
                     .iter()
