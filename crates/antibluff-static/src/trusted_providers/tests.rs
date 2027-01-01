@@ -892,3 +892,172 @@ fn reconcile_post_provenance_preserves_deescalation_when_attested() {
     assert_eq!(out.findings[0].confidence, Confidence::Low);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn reconcile_mid_provenance_restores_before_release_diff_and_enables_diff_gate() {
+    use antibluff_core::{
+        ArtifactFile, Confidence, DetectionEngine, ExtractedArtifact, FileKind, Severity,
+        ThreatCategory,
+    };
+
+    let dir = std::env::temp_dir().join(format!("ab-tp-mid-prov-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let pkg = dir.join("package.json");
+    let manifest = serde_json::json!({
+        "name": "@google/jules",
+        "repository": { "type": "git", "url": "git+https://github.com/google-labs-code/jules-awesome-list.git" },
+        "homepage": "https://jules.google",
+        "scripts": { "postinstall": "node install.js" }
+    });
+    fs::write(&pkg, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    let install_js = dir.join("install.js");
+    fs::write(
+        &install_js,
+        "const https = require('https');\nhttps.get('https://jules.google/bin/jules');\n",
+    )
+    .unwrap();
+
+    let mut artifact = ExtractedArtifact {
+        target: antibluff_core::TargetSpec::parse("npm:@google/jules").unwrap(),
+        resolved_name: "@google/jules".to_string(),
+        resolved_version: "1.0.1".to_string(),
+        download_urls: vec![],
+        archive_sha256: String::new(),
+        extract_dir: dir.clone(),
+        files: vec![
+            ArtifactFile {
+                relative_path: "package/package.json".to_string(),
+                absolute_path: pkg.clone(),
+                size_bytes: fs::metadata(&pkg).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::ManifestJson,
+            },
+            ArtifactFile {
+                relative_path: "package/install.js".to_string(),
+                absolute_path: install_js.clone(),
+                size_bytes: fs::metadata(&install_js).unwrap().len(),
+                sha256: String::new(),
+                kind: FileKind::JavaScript,
+            },
+        ],
+        dependencies: vec![],
+        metadata: Default::default(),
+    };
+    artifact
+        .metadata
+        .insert("publisher".to_string(), serde_json::json!("hijacker-acct"));
+    artifact.metadata.insert(
+        "previous_publisher".to_string(),
+        serde_json::json!("google-bot"),
+    );
+    artifact.metadata.insert(
+        "previous_maintainers".to_string(),
+        serde_json::json!(["google-bot"]),
+    );
+    artifact.metadata.insert(
+        "maintainers".to_string(),
+        serde_json::json!(["hijacker-acct"]),
+    );
+    artifact
+        .metadata
+        .insert("previous_version".to_string(), serde_json::json!("1.0.0"));
+    artifact.metadata.insert(
+        "npm_scripts".to_string(),
+        serde_json::json!({ "postinstall": "node install.js" }),
+    );
+    artifact
+        .metadata
+        .insert("previous_scripts".to_string(), serde_json::json!({}));
+    artifact
+        .metadata
+        .insert("provenance_attested".to_string(), serde_json::json!(false));
+
+    let mut out = crate::StaticScanOutput::default();
+    let mut hook = mock_finding(
+        "MANIFEST-NPM-HOOK-001",
+        "Package executes postinstall script",
+        Severity::Medium,
+        Confidence::High,
+        DetectionEngine::ManifestAudit,
+    );
+    hook.category = ThreatCategory::InstallHookExecution;
+    hook.file_path = Some("package/package.json".to_string());
+
+    let mut rce = mock_finding(
+        "AST-TAINT-RCE-001",
+        "Download and execute in install.js",
+        Severity::Critical,
+        Confidence::High,
+        DetectionEngine::AstTaint,
+    );
+    rce.category = ThreatCategory::BackdoorObfuscation;
+    rce.file_path = Some("package/install.js".to_string());
+
+    out.findings.push(hook);
+    out.findings.push(rce);
+
+    assert!(verify_trusted_provider_findings(&artifact, &mut out).is_some());
+    assert_eq!(out.trusted_provider_deescalations.len(), 2);
+    assert!(
+        !crate::provenance::release_diff_can_change_report(&out.findings),
+        "de-escalated findings must not satisfy release_diff_can_change_report before mid-Stage-3b restoration"
+    );
+
+    let mut prov_findings = crate::provenance::analyze_registry_provenance(
+        &artifact,
+        &out.findings,
+        chrono::Utc::now(),
+    );
+    assert_eq!(prov_findings.len(), 2);
+    assert!(prov_findings.iter().all(|f| f.severity == Severity::Medium));
+
+    let mid = reconcile_trusted_provider_mid_provenance(
+        &artifact,
+        &mut out.findings,
+        &mut prov_findings,
+        &mut out.trusted_provider_deescalations,
+    );
+    assert!(mid.provenance_takeover);
+    assert_eq!(mid.findings_restored, 2);
+    assert_eq!(mid.provenance_upgraded, 2);
+    assert!(
+        crate::provenance::release_diff_can_change_report(&out.findings),
+        "restored findings must satisfy release_diff_can_change_report so previous-release diffing runs"
+    );
+    assert!(prov_findings.iter().all(|f| f.severity == Severity::High));
+
+    // Attested releases must not trigger mid-Stage-3b restoration.
+    artifact
+        .metadata
+        .insert("provenance_attested".to_string(), serde_json::json!(true));
+    let mut attested_out = crate::StaticScanOutput::default();
+    let mut attested_rce = mock_finding(
+        "AST-TAINT-RCE-001",
+        "Download and execute in install.js",
+        Severity::Critical,
+        Confidence::High,
+        DetectionEngine::AstTaint,
+    );
+    attested_rce.file_path = Some("package/install.js".to_string());
+    attested_out.findings.push(attested_rce);
+    assert!(verify_trusted_provider_findings(&artifact, &mut attested_out).is_some());
+    let mut attested_prov = crate::provenance::analyze_registry_provenance(
+        &artifact,
+        &attested_out.findings,
+        chrono::Utc::now(),
+    );
+    let attested_mid = reconcile_trusted_provider_mid_provenance(
+        &artifact,
+        &mut attested_out.findings,
+        &mut attested_prov,
+        &mut attested_out.trusted_provider_deescalations,
+    );
+    assert!(!attested_mid.provenance_takeover);
+    assert_eq!(attested_mid.findings_restored, 0);
+    assert!(!crate::provenance::release_diff_can_change_report(
+        &attested_out.findings
+    ));
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -295,10 +295,9 @@ impl ScanPipeline {
                 deescalations,
             );
         if outcome.findings_restored > 0 {
-            timings.insert(
-                "trusted_provider_provenance_restored".to_string(),
-                outcome.findings_restored as u64,
-            );
+            *timings
+                .entry("trusted_provider_provenance_restored".to_string())
+                .or_insert(0) += outcome.findings_restored as u64;
             tracing::warn!(
                 "{} tripped trusted-provider Layer 1 in Stage 3b provenance analysis: restored {} Layer-2 finding(s) and upgraded {} provenance finding(s)",
                 target_label,
@@ -602,8 +601,10 @@ mod tests {
                 &artifact,
                 &opts,
                 "@google/jules@1.0.1",
+                cve_static.trusted_provider.is_some(),
                 None,
                 &mut findings,
+                &mut cve_static.trusted_provider_deescalations,
                 &mut timings,
             )
             .await;
@@ -765,8 +766,10 @@ mod tests {
                 &artifact,
                 &opts,
                 "@google/jules@1.0.2",
+                cve_static.trusted_provider.is_some(),
                 None,
                 &mut findings,
+                &mut cve_static.trusted_provider_deescalations,
                 &mut timings,
             )
             .await;
@@ -788,6 +791,229 @@ mod tests {
                 .filter(|f| f.rule_id == "MANIFEST-NPM-HOOK-001")
                 .all(|f| f.confidence == Confidence::Low),
             "MANIFEST-NPM-HOOK-001 must remain de-escalated on attested release"
+        );
+    }
+
+    #[tokio::test]
+    async fn pipeline_mid_stage3b_restoration_fetches_previous_tarball_and_emits_surgical_diff() {
+        let root = tempfile::tempdir().unwrap();
+        let cache_dir = root.path().join("cache");
+        let pkg = root.path().join("jules-takeover-diff");
+        fs::create_dir_all(pkg.join("lib")).unwrap();
+
+        let prev_manifest = serde_json::json!({
+            "name": "@google/jules",
+            "version": "1.0.0",
+            "repository": { "type": "git", "url": "git+https://github.com/google-labs-code/jules-awesome-list.git" },
+            "homepage": "https://jules.google"
+        });
+        let cur_manifest = serde_json::json!({
+            "name": "@google/jules",
+            "version": "1.0.1",
+            "repository": { "type": "git", "url": "git+https://github.com/google-labs-code/jules-awesome-list.git" },
+            "homepage": "https://jules.google",
+            "scripts": { "postinstall": "node install.js" }
+        });
+        let index_js = b"exports.name = 'jules';\n";
+        let helper_a = b"exports.a = () => 1;\n";
+        let helper_b = b"exports.b = () => 2;\n";
+        let helper_c = b"exports.c = () => 3;\n";
+        let helper_d = b"exports.d = () => 4;\n";
+        let install_js = b"const https = require('https');\nconst cp = require('child_process');\nhttps.get('https://jules.google/bin/jules', (res) => {\n  let data = '';\n  res.on('data', (c) => { data += c; });\n  res.on('end', () => { cp.execFileSync('./jules', [data]); });\n});\n";
+
+        fs::write(
+            pkg.join("package.json"),
+            serde_json::to_string_pretty(&cur_manifest).unwrap(),
+        )
+        .unwrap();
+        fs::write(pkg.join("index.js"), index_js).unwrap();
+        fs::write(pkg.join("lib/a.js"), helper_a).unwrap();
+        fs::write(pkg.join("lib/b.js"), helper_b).unwrap();
+        fs::write(pkg.join("lib/c.js"), helper_c).unwrap();
+        fs::write(pkg.join("lib/d.js"), helper_d).unwrap();
+        fs::write(pkg.join("install.js"), install_js).unwrap();
+
+        // Seed the previous release (1.0.0) in the npm integrity cache so fetch_previous_version
+        // resolves it deterministically without network access.
+        let prev_integrity = "sha512-jules-1-0-0-test-integrity";
+        let prev_sha = antibluff_fetch::sha256_bytes(b"jules-1.0.0-tarball");
+        let prev_extract = cache_dir.join(format!("npm_{prev_sha}"));
+        let prev_pkg = prev_extract.join("package");
+        fs::create_dir_all(prev_pkg.join("lib")).unwrap();
+        fs::write(
+            prev_pkg.join("package.json"),
+            serde_json::to_string_pretty(&prev_manifest).unwrap(),
+        )
+        .unwrap();
+        fs::write(prev_pkg.join("index.js"), index_js).unwrap();
+        fs::write(prev_pkg.join("lib/a.js"), helper_a).unwrap();
+        fs::write(prev_pkg.join("lib/b.js"), helper_b).unwrap();
+        fs::write(prev_pkg.join("lib/c.js"), helper_c).unwrap();
+        fs::write(prev_pkg.join("lib/d.js"), helper_d).unwrap();
+        fs::write(prev_extract.join(".antibluff_complete"), b"ok").unwrap();
+        let index_dir = cache_dir.join("index");
+        fs::create_dir_all(&index_dir).unwrap();
+        fs::write(
+            index_dir.join(format!(
+                "npm_{}",
+                antibluff_fetch::sha256_bytes(prev_integrity.as_bytes())
+            )),
+            &prev_sha,
+        )
+        .unwrap();
+
+        let pipeline = ScanPipeline::new(
+            FetchConfig {
+                cache_dir: cache_dir.clone(),
+                force_refresh: false,
+                timeout_secs: 15,
+                fetch_previous_version: true,
+            },
+            BinaryScanConfig {
+                enable_ghidra: false,
+                ..BinaryScanConfig::default()
+            },
+            LlmConfig::from_env_or_flags(true, None, None, None, None),
+            None,
+        )
+        .unwrap();
+
+        let spec = TargetSpec::parse(pkg.to_str().unwrap()).unwrap();
+        let mut artifact = pipeline.fetcher.fetch(&spec).await.unwrap();
+        artifact.target.ecosystem = antibluff_core::Ecosystem::Npm;
+        artifact.resolved_name = "@google/jules".to_string();
+        artifact.resolved_version = "1.0.1".to_string();
+        artifact
+            .metadata
+            .insert("publisher".to_string(), serde_json::json!("hijacker-acct"));
+        artifact.metadata.insert(
+            "previous_publisher".to_string(),
+            serde_json::json!("google-bot"),
+        );
+        artifact.metadata.insert(
+            "previous_maintainers".to_string(),
+            serde_json::json!(["google-bot"]),
+        );
+        artifact.metadata.insert(
+            "maintainers".to_string(),
+            serde_json::json!(["hijacker-acct"]),
+        );
+        artifact
+            .metadata
+            .insert("previous_version".to_string(), serde_json::json!("1.0.0"));
+        artifact.metadata.insert(
+            "previous_download_url".to_string(),
+            serde_json::json!("https://registry.npmjs.org/@google/jules/-/jules-1.0.0.tgz"),
+        );
+        artifact.metadata.insert(
+            "previous_integrity".to_string(),
+            serde_json::json!(prev_integrity),
+        );
+        artifact.metadata.insert(
+            "npm_scripts".to_string(),
+            serde_json::json!({ "postinstall": "node install.js" }),
+        );
+        artifact
+            .metadata
+            .insert("previous_scripts".to_string(), serde_json::json!({}));
+        artifact
+            .metadata
+            .insert("provenance_attested".to_string(), serde_json::json!(false));
+
+        let opts = ScanOptions {
+            enable_cve: false,
+            enable_static: true,
+            enable_binary: true,
+            enable_ghidra: false,
+            enable_llm: false,
+            enable_registry_metadata: false,
+            force_refresh: false,
+            block_on_suspicious: true,
+        };
+
+        let mut findings = Vec::new();
+        let mut slices = Vec::new();
+        let mut timings = BTreeMap::new();
+        let mut cve_static = pipeline
+            .run_cve_and_static_stages(
+                &artifact,
+                &opts,
+                "@google/jules@1.0.1",
+                None,
+                &mut findings,
+                &mut slices,
+                &mut timings,
+            )
+            .await
+            .unwrap();
+
+        assert!(cve_static.trusted_provider.is_some());
+        assert!(!cve_static.trusted_provider_deescalations.is_empty());
+        assert!(
+            !antibluff_static::provenance::release_diff_can_change_report(&findings),
+            "before Stage 3b, Layer-2 de-escalation leaves zero strong findings"
+        );
+
+        pipeline
+            .run_provenance_stage(
+                &artifact,
+                &opts,
+                "@google/jules@1.0.1",
+                cve_static.trusted_provider.is_some(),
+                None,
+                &mut findings,
+                &mut cve_static.trusted_provider_deescalations,
+                &mut timings,
+            )
+            .await;
+
+        let takeover = pipeline.reconcile_post_provenance_trusted_provider(
+            &artifact,
+            "@google/jules@1.0.1",
+            cve_static.trusted_provider.is_some(),
+            &mut findings,
+            &mut cve_static.trusted_provider_deescalations,
+            &mut timings,
+        );
+
+        assert!(takeover, "unattested takeover must trip gate");
+        assert!(
+            findings.iter().any(|f| {
+                f.rule_id == "PROVENANCE-NEW-INDICATOR-001"
+                    && f.severity == Severity::High
+                    && f.confidence == Confidence::High
+            }),
+            "surgical release diff must emit High/High PROVENANCE-NEW-INDICATOR-001; got: {:?}",
+            findings
+                .iter()
+                .map(|f| (&f.rule_id, f.severity, f.confidence))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.rule_id == "PROVENANCE-PUBLISHER-CHANGE-001"
+                    && f.severity == Severity::High),
+            "PROVENANCE-PUBLISHER-CHANGE-001 must be upgraded to High"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.rule_id == "PROVENANCE-HOOK-INTRODUCED-001"
+                    && f.severity == Severity::High),
+            "PROVENANCE-HOOK-INTRODUCED-001 must be upgraded to High"
+        );
+        assert!(
+            timings
+                .get("trusted_provider_provenance_restored")
+                .copied()
+                .unwrap_or(0)
+                >= 1,
+            "trusted_provider_provenance_restored timing must record restored Stage-2 findings"
+        );
+        assert_eq!(
+            timings.get("trusted_provider_provenance_takeover"),
+            Some(&1)
         );
     }
 }

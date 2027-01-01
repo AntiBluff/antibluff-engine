@@ -162,6 +162,48 @@ pub fn reconcile_trusted_provider_post_binary(
     }
 }
 
+/// Reconcile trusted-provider Layer-2 de-escalations mid-Stage-3b, immediately after
+/// metadata-only registry provenance checks (`analyze_registry_provenance`) and before
+/// previous-release tarball diffing (`release_diff_can_change_report`).
+///
+/// When metadata-only provenance emits an unattested takeover signal
+/// (`PROVENANCE-PUBLISHER-CHANGE-001` or `PROVENANCE-HOOK-INTRODUCED-001`), restoring
+/// Layer-2 de-escalated findings immediately lets `release_diff_can_change_report` and
+/// `analyze_release_diff` see the restored strong findings, fetch the previous release,
+/// and emit surgical `PROVENANCE-NEW-INDICATOR-001` diff corroboration.
+///
+/// Unattested metadata takeover findings are also upgraded from `Medium/Medium` to
+/// `High/Medium` when a restored strong behavioural finding corroborates them; if
+/// subsequent long-standing suppression downgrades those findings,
+/// `recheck_behavioural_corroboration` re-grades the provenance findings back to context.
+pub fn reconcile_trusted_provider_mid_provenance(
+    artifact: &ExtractedArtifact,
+    current_findings: &mut [Finding],
+    provenance_findings: &mut [Finding],
+    deescalations: &mut Vec<TrustedProviderDeescalation>,
+) -> PostProvenanceTrustedProviderOutcome {
+    let provenance_takeover = has_provenance_takeover_signal(artifact, provenance_findings);
+    if !provenance_takeover {
+        return PostProvenanceTrustedProviderOutcome::default();
+    }
+
+    let findings_restored = restore_trusted_provider_findings(current_findings, deescalations);
+    let provenance_upgraded = if findings_restored > 0
+        && !crate::provenance::is_provenance_attested(artifact)
+        && has_strong_behavioural_finding(current_findings)
+    {
+        upgrade_provenance_takeover_findings(provenance_findings)
+    } else {
+        0
+    };
+
+    PostProvenanceTrustedProviderOutcome {
+        provenance_takeover,
+        findings_restored,
+        provenance_upgraded,
+    }
+}
+
 /// Reconcile trusted-provider Layer-2 de-escalations once Stage 3b has appended registry
 /// provenance and release-diff findings.
 ///
@@ -181,38 +223,48 @@ pub fn reconcile_trusted_provider_post_provenance(
     }
 
     let findings_restored = restore_trusted_provider_findings(findings, deescalations);
-    let mut provenance_upgraded = 0;
-
-    if findings_restored > 0 && !crate::provenance::is_provenance_attested(artifact) {
-        let has_strong_behavioural = findings.iter().any(|f| {
-            f.severity >= Severity::High
-                && f.confidence >= Confidence::Medium
-                && !matches!(
-                    evidence_class(f),
-                    EvidenceClass::Provenance | EvidenceClass::Vulnerability | EvidenceClass::Other
-                )
-        });
-        if has_strong_behavioural {
-            for f in findings.iter_mut() {
-                if matches!(
-                    f.rule_id.as_str(),
-                    "PROVENANCE-PUBLISHER-CHANGE-001" | "PROVENANCE-HOOK-INTRODUCED-001"
-                ) && f.severity == Severity::Medium
-                    && f.confidence >= Confidence::Medium
-                    && !f.description.contains("was later judged benign")
-                {
-                    f.severity = Severity::High;
-                    provenance_upgraded += 1;
-                }
-            }
-        }
-    }
+    let provenance_upgraded = if findings_restored > 0
+        && !crate::provenance::is_provenance_attested(artifact)
+        && has_strong_behavioural_finding(findings)
+    {
+        upgrade_provenance_takeover_findings(findings)
+    } else {
+        0
+    };
 
     PostProvenanceTrustedProviderOutcome {
         provenance_takeover,
         findings_restored,
         provenance_upgraded,
     }
+}
+
+fn has_strong_behavioural_finding(findings: &[Finding]) -> bool {
+    findings.iter().any(|f| {
+        f.severity >= Severity::High
+            && f.confidence >= Confidence::Medium
+            && !matches!(
+                evidence_class(f),
+                EvidenceClass::Provenance | EvidenceClass::Vulnerability | EvidenceClass::Other
+            )
+    })
+}
+
+fn upgrade_provenance_takeover_findings(findings: &mut [Finding]) -> usize {
+    let mut upgraded = 0;
+    for f in findings.iter_mut() {
+        if matches!(
+            f.rule_id.as_str(),
+            "PROVENANCE-PUBLISHER-CHANGE-001" | "PROVENANCE-HOOK-INTRODUCED-001"
+        ) && f.severity == Severity::Medium
+            && f.confidence >= Confidence::Medium
+            && !f.description.contains("was later judged benign")
+        {
+            f.severity = Severity::High;
+            upgraded += 1;
+        }
+    }
+    upgraded
 }
 
 /// Restore findings previously lowered by trusted-provider Layer 2 to their original confidence
