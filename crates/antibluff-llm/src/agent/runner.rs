@@ -7,13 +7,13 @@ use super::types::{
     render_agent_user_message, AgentAuditOutcome, AgentContext, AgentToolset, AgentVerdict,
     CachedOutcome,
 };
+use crate::auditor::build_http_client;
 use crate::prompts::{non_blank, DEFAULT_AGENT_SYSTEM_PROMPT};
 use antibluff_core::{ResultCache, TokenSpend};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
 const REPLAY_CACHE_CAPACITY: usize = 512;
@@ -42,16 +42,7 @@ pub(super) fn prompt_epoch(
 
 impl AgentAuditor {
     pub fn with_cache_dir(config: AgentConfig, cache_dir: &Path) -> Self {
-        let http = match reqwest::Client::builder()
-            .timeout(Duration::from_secs(config.timeout_secs))
-            .build()
-        {
-            Ok(client) => client,
-            Err(err) => {
-                tracing::warn!("agentic HTTP client builder failed (using default): {err}");
-                reqwest::Client::default()
-            }
-        };
+        let http = build_http_client(&config.base_url, config.timeout_secs);
         let replay = ResultCache::open(cache_dir.join("agent-replay.redb"), REPLAY_CACHE_CAPACITY);
         Self {
             config,

@@ -2,6 +2,7 @@
 
 use super::super::decide::Answers;
 use super::config::JevConfig;
+use crate::auditor::build_http_client;
 use antibluff_core::ResultCache;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -52,10 +53,7 @@ pub(crate) struct JevClient {
 
 impl JevClient {
     pub fn new(config: JevConfig, cache_dir: &Path) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(config.timeout_secs))
-            .build()
-            .unwrap_or_default();
+        let http = build_http_client(&config.base_url, config.timeout_secs);
         Self {
             permits: Semaphore::new(config.concurrency.max(1)),
             http,

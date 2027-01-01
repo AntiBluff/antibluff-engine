@@ -65,7 +65,7 @@ cargo build --release
 | Command | Purpose |
 |---|---|
 | `antibluff scan <TARGETS...>` | Scan one or more targets. |
-| `antibluff doctor` | Check `.env`, cache dir, YARA rules, Tree-sitter grammars, Ghidra/Java, and Stage-4 configs. |
+| `antibluff doctor [--probe]` | Check `.env`, cache dir, YARA rules, Tree-sitter grammars, Ghidra/Java, and Stage-4 configs (`--probe` runs live latency/readiness checks bypassing replay caches). |
 | `antibluff rules` | List all compiled YARA rules and built-in static/binary/provenance rules. |
 | `antibluff bench-corpus run --targets-file <FILE> -o <OUT>` | Scan a target list and write an equivalence fingerprint JSON (`--osv`, `--llm`, `--ghidra`, `--force-refresh` all off by default). |
 | `antibluff bench-corpus compare <LEFT> <RIGHT>` | Diff two fingerprint JSON files; exits non-zero on mismatch. |

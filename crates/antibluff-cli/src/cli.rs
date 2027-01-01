@@ -26,7 +26,7 @@ pub enum Commands {
     Scan(ScanArgs),
 
     /// Verify local reverse-engineering toolchain (Ghidra Headless, Java, Tree-sitter, YARA, LLM config)
-    Doctor,
+    Doctor(DoctorArgs),
 
     /// List built-in YARA, AST taint, Manifest, and Binary/Ghidra detection rules
     Rules,
@@ -36,6 +36,13 @@ pub enum Commands {
         #[command(subcommand)]
         action: BenchAction,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct DoctorArgs {
+    /// Send live connection probes to configured Stage-4 auditors (bypasses replay caches)
+    #[arg(long)]
+    pub probe: bool,
 }
 
 #[derive(Args, Debug)]

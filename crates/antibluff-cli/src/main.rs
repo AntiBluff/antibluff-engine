@@ -41,10 +41,7 @@ async fn run() -> Result<u8> {
         .init();
 
     match cli.command {
-        Commands::Doctor => {
-            doctor::run_doctor(loaded_env_file.as_deref())?;
-            Ok(0)
-        }
+        Commands::Doctor(args) => doctor::run_doctor(loaded_env_file.as_deref(), args.probe).await,
         Commands::Rules => {
             rules::run_rules()?;
             Ok(0)

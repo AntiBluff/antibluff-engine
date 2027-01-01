@@ -2,6 +2,7 @@
 
 use antibluff_core::TokenSpend;
 use serde_json::Value;
+use std::time::Duration;
 
 pub(crate) fn non_empty_env(key: &str) -> Option<String> {
     std::env::var(key)
@@ -15,15 +16,35 @@ pub(crate) fn is_sarvam_url(url: &str) -> bool {
 }
 
 /// True iff the parsed URL's host is strictly a loopback host (`localhost`,
-/// `127.0.0.1`, or `::1`), avoiding substring false matches like `evil-localhost.com`.
+/// `127.0.0.0/8`, or `::1`), avoiding substring false matches like `evil-localhost.com`.
 pub(crate) fn is_loopback(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
         return false;
     };
-    matches!(
-        parsed.host_str(),
-        Some(h) if h.eq_ignore_ascii_case("localhost") || h == "127.0.0.1" || h == "[::1]" || h == "::1"
-    )
+    match parsed.host_str() {
+        Some(h) if h.eq_ignore_ascii_case("localhost") || h == "[::1]" || h == "::1" => true,
+        Some(h) => h
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback()),
+        None => false,
+    }
+}
+
+/// Build a Stage-4 `reqwest::Client` that bypasses system/environment proxies
+/// (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, macOS system proxy) whenever the
+/// configured endpoint targets a loopback host.
+pub(crate) fn build_http_client(base_url: &str, timeout_secs: u64) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(timeout_secs.max(1)));
+    if is_loopback(base_url) {
+        builder = builder.no_proxy();
+    }
+    match builder.build() {
+        Ok(client) => client,
+        Err(err) => {
+            tracing::warn!("HTTP client builder failed (using default): {err}");
+            reqwest::Client::default()
+        }
+    }
 }
 
 /// Append `/chat/completions` when the base URL ends in a version segment —

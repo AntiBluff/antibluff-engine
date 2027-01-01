@@ -9,8 +9,8 @@ mod verdicts;
 
 pub use config::LlmConfig;
 pub(crate) use url::{
-    extract_json_object, is_loopback, is_sarvam_url, non_empty_env, normalize_chat_completions_url,
-    parse_openai_usage,
+    build_http_client, extract_json_object, is_loopback, is_sarvam_url, non_empty_env,
+    normalize_chat_completions_url, parse_openai_usage,
 };
 #[cfg(test)]
 pub(crate) use verdicts::{verdicts_to_outcome, LlmSliceVerdict};
@@ -22,7 +22,6 @@ use antibluff_core::{
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
 
 /// Per-slice outcome of the semantic audit, including benign verdicts so the engine can
 /// downgrade heuristic findings that the auditor judged to be legitimate code.
@@ -75,10 +74,7 @@ impl LlmAuditor {
 
     /// Keep the replay cache under `cache_dir` instead of the default cache directory.
     pub fn with_cache_dir(config: LlmConfig, cache_dir: &Path) -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(config.timeout_secs))
-            .build()
-            .unwrap_or_default();
+        let client = build_http_client(&config.base_url, config.timeout_secs);
         let replay = ResultCache::open(cache_dir.join("llm-replay.redb"), 256);
         Self {
             config,
