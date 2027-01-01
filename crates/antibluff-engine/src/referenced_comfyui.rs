@@ -156,8 +156,10 @@ impl ScanPipeline {
             &ref_artifact,
             options,
             &label,
+            cve_static.trusted_provider.is_some(),
             on_progress,
             &mut ref_findings,
+            &mut cve_static.trusted_provider_deescalations,
             &mut ref_timings,
         )
         .await;

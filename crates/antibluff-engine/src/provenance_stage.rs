@@ -50,19 +50,46 @@ impl ScanPipeline {
     /// established release: strong indicators that appeared in this release's changed files
     /// corroborate, while findings an established previous release already carried in unchanged
     /// files are downgraded.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn run_provenance_stage(
         &self,
         artifact: &ExtractedArtifact,
         options: &ScanOptions,
         target_label: &str,
+        has_trusted_provider: bool,
         on_progress: Option<&ScanProgressCallback>,
         all_findings: &mut Vec<Finding>,
+        deescalations: &mut Vec<antibluff_static::trusted_providers::TrustedProviderDeescalation>,
         timings: &mut BTreeMap<String, u64>,
     ) {
         let provenance_started = Instant::now();
         let now = Utc::now();
         let mut provenance_findings =
             antibluff_static::provenance::analyze_registry_provenance(artifact, all_findings, now);
+
+        // If metadata-only provenance flags an unattested takeover on a trusted provider,
+        // restore Stage-2/Stage-3 Layer-2 de-escalations immediately so the release-diff gate
+        // below sees the restored strong findings and fetches the previous tarball.
+        if has_trusted_provider {
+            let mid =
+                antibluff_static::trusted_providers::reconcile_trusted_provider_mid_provenance(
+                    artifact,
+                    all_findings,
+                    &mut provenance_findings,
+                    deescalations,
+                );
+            if mid.findings_restored > 0 {
+                *timings
+                    .entry("trusted_provider_provenance_restored".to_string())
+                    .or_insert(0) += mid.findings_restored as u64;
+                tracing::warn!(
+                    "{} tripped trusted-provider Layer 1 on Stage 3b registry metadata: restored {} Layer-2 finding(s) before release diffing and upgraded {} provenance finding(s)",
+                    target_label,
+                    mid.findings_restored,
+                    mid.provenance_upgraded
+                );
+            }
+        }
 
         // The release diff only emits or downgrades strong findings. With none, fetching the
         // previous tarball cannot change the report.

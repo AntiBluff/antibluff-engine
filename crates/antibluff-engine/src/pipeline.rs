@@ -96,8 +96,10 @@ impl ScanPipeline {
                 &artifact,
                 options,
                 &target_label,
+                cve_static.trusted_provider.is_some(),
                 on_progress,
                 &mut all_findings,
+                &mut cve_static.trusted_provider_deescalations,
                 &mut timings,
             )
             .await;
