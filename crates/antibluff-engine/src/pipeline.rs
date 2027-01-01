@@ -219,6 +219,7 @@ impl ScanPipeline {
             cve_targets: cve_static.stored_cve_targets,
             trusted_provider: cve_static.trusted_provider,
             usage: Some(usage),
+            suppressions: Vec::new(),
         })
     }
 }

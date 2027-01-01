@@ -1,9 +1,11 @@
+pub mod baseline;
 pub mod cpu_time;
 pub mod models;
 pub mod pipeline;
 pub mod result_cache;
 pub mod sarif;
 
+pub use baseline::{Baseline, BaselineDiffSummary, BASELINE_SUPPRESSION_REASON};
 pub use cpu_time::CpuTimeSample;
 pub use result_cache::{default_cache_dir, ResultCache};
 

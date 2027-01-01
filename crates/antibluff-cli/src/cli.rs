@@ -23,7 +23,7 @@ pub struct Cli {
 #[derive(Subcommand, Debug)]
 pub enum Commands {
     /// Fetch, unpack, reverse, and scan one or more targets (npm:, pypi:, brew:, ext:, obsidian:, omz:, insomnia:, figma:, vscode:, cursor:, comfyui:, URL, or local path)
-    Scan(ScanArgs),
+    Scan(Box<ScanArgs>),
 
     /// Verify local reverse-engineering toolchain (Ghidra Headless, Java, Tree-sitter, YARA, LLM config)
     Doctor,
@@ -62,6 +62,10 @@ pub struct ScanArgs {
     /// Exit with code 3 if any scanned target reaches or exceeds this verdict threshold
     #[arg(long, value_enum)]
     pub fail_on: Option<FailOn>,
+
+    /// Baseline report (JSON ScanReport or SARIF 2.1.0) whose known findings are suppressed from --fail-on gating
+    #[arg(long)]
+    pub baseline: Option<PathBuf>,
 
     /// Disable Ghidra headless binary decompilation (Goblin fast triage still runs)
     #[arg(long)]

@@ -1,11 +1,13 @@
 use crate::models::{Confidence, DetectionEngine, Finding, ScanReport, Severity, ThreatCategory};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Official SARIF v2.1.0 JSON schema URI accepted by OASIS validators and GitHub Code Scanning.
 pub const SARIF_SCHEMA_URI: &str = "https://json.schemastore.org/sarif-2.1.0.json";
 pub const SARIF_VERSION: &str = "2.1.0";
+/// Key inside SARIF `result.partialFingerprints` storing AntiBluff's line-independent baseline hash.
+pub const SARIF_BASELINE_FINGERPRINT_KEY: &str = "antibluffBaselineFingerprint";
 const TOOL_INFORMATION_URI: &str = "https://github.com/AntiBluff/antibluff-engine";
 
 struct RuleAggregate {
@@ -91,13 +93,20 @@ fn build_run(report: &ScanReport) -> Value {
         }
     }
 
+    let suppressed_fingerprints: HashSet<&str> = report
+        .suppressions
+        .iter()
+        .map(|s| s.fingerprint.as_str())
+        .collect();
+
     let rules: Vec<Value> = rule_aggregates.iter().map(build_rule).collect();
     let results: Vec<Value> = report
         .findings
         .iter()
         .map(|finding| {
             let rule_index = rule_index_by_id[&finding.rule_id];
-            build_result(report, finding, rule_index)
+            let is_suppressed = suppressed_fingerprints.contains(finding.fingerprint().as_str());
+            build_result(report, finding, rule_index, is_suppressed)
         })
         .collect();
 
@@ -123,6 +132,18 @@ fn build_run(report: &ScanReport) -> Value {
     }
     if !report.engine_version.is_empty() {
         run_properties.insert("engine_version".to_string(), json!(report.engine_version));
+    }
+    if !report.suppressions.is_empty() {
+        let (effective_score, effective_verdict) = report.effective_score_and_verdict();
+        let suppressed_count = report.suppressions.len();
+        let new_count = report.findings.len().saturating_sub(suppressed_count);
+        run_properties.insert("suppressed_findings".to_string(), json!(suppressed_count));
+        run_properties.insert("new_findings".to_string(), json!(new_count));
+        run_properties.insert("effective_risk_score".to_string(), json!(effective_score));
+        run_properties.insert(
+            "effective_verdict".to_string(),
+            json!(effective_verdict.to_string()),
+        );
     }
 
     let automation_id = format!(
@@ -196,7 +217,12 @@ fn build_rule(rule: &RuleAggregate) -> Value {
     })
 }
 
-fn build_result(report: &ScanReport, finding: &Finding, rule_index: usize) -> Value {
+fn build_result(
+    report: &ScanReport,
+    finding: &Finding,
+    rule_index: usize,
+    is_suppressed: bool,
+) -> Value {
     let artifact_uri = normalize_artifact_uri(finding.file_path.as_deref(), &report.resolved_name);
 
     let snippet_text = finding
@@ -229,6 +255,7 @@ fn build_result(report: &ScanReport, finding: &Finding, rule_index: usize) -> Va
         fingerprint_line,
         snippet_text.unwrap_or(&finding.title),
     );
+    let baseline_fingerprint = finding.fingerprint();
 
     let mut props = Map::new();
     props.insert(
@@ -247,11 +274,13 @@ fn build_result(report: &ScanReport, finding: &Finding, rule_index: usize) -> Va
         props.insert("file_kind".to_string(), json!(file_kind));
     }
 
-    json!({
-        "ruleId": finding.rule_id,
-        "ruleIndex": rule_index,
-        "level": finding.severity.sarif_level(),
-        "message": {
+    let mut result = Map::new();
+    result.insert("ruleId".to_string(), json!(finding.rule_id));
+    result.insert("ruleIndex".to_string(), json!(rule_index));
+    result.insert("level".to_string(), json!(finding.severity.sarif_level()));
+    result.insert(
+        "message".to_string(),
+        json!({
             "text": format!(
                 "[{} / {}] {}: {}",
                 finding.engine,
@@ -259,15 +288,48 @@ fn build_result(report: &ScanReport, finding: &Finding, rule_index: usize) -> Va
                 finding.title,
                 finding.description
             )
-        },
-        "locations": [{
+        }),
+    );
+    result.insert(
+        "locations".to_string(),
+        json!([{
             "physicalLocation": Value::Object(physical_location)
-        }],
-        "partialFingerprints": {
-            "primaryLocationLineHash": fingerprint
-        },
-        "properties": Value::Object(props)
-    })
+        }]),
+    );
+    result.insert(
+        "partialFingerprints".to_string(),
+        json!({
+            "primaryLocationLineHash": fingerprint,
+            SARIF_BASELINE_FINGERPRINT_KEY: baseline_fingerprint
+        }),
+    );
+    if is_suppressed {
+        result.insert(
+            "suppressions".to_string(),
+            json!([{
+                "kind": "external",
+                "status": "accepted",
+                "justification": "Matched CI baseline"
+            }]),
+        );
+    }
+    result.insert("properties".to_string(), Value::Object(props));
+    Value::Object(result)
+}
+
+pub(crate) fn primary_location_hash(finding: &Finding, resolved_name: &str) -> String {
+    let artifact_uri = normalize_artifact_uri(finding.file_path.as_deref(), resolved_name);
+    let snippet_text = finding
+        .evidence_snippet
+        .as_deref()
+        .filter(|s| !s.trim().is_empty());
+    let fingerprint_line = finding.start_line.map(|l| l.max(1));
+    compute_primary_location_hash(
+        &finding.rule_id,
+        &artifact_uri,
+        fingerprint_line,
+        snippet_text.unwrap_or(&finding.title),
+    )
 }
 
 fn normalize_artifact_uri(file_path: Option<&str>, fallback: &str) -> String {
@@ -350,6 +412,7 @@ mod tests {
             cve_targets: Vec::new(),
             trusted_provider: None,
             usage: None,
+            suppressions: Vec::new(),
         }
     }
 
@@ -493,5 +556,44 @@ mod tests {
             "antibluff/npm/pkg-b@1.0.0"
         );
         assert_eq!(runs[1]["results"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn sarif_records_baseline_suppressions_and_fingerprints() {
+        let f1 = sample_finding("AST-TAINT-RCE-001", Severity::High, Some("install.js"));
+        let f2 = sample_finding(
+            "MANIFEST-NPM-HOOK-001",
+            Severity::Medium,
+            Some("package.json"),
+        );
+        let base = sample_report("pkg-c", RiskVerdict::Suspicious, vec![f1.clone()]);
+        let baseline = crate::Baseline::from_reports(&[base]);
+
+        let mut current = sample_report("pkg-c", RiskVerdict::MaliciousOrCritical, vec![f1, f2]);
+        baseline.apply(&mut current);
+
+        let doc = to_sarif(&current);
+        let run = &doc["runs"][0];
+        let results = run["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+
+        // First finding matched the baseline and carries SARIF 2.1.0 suppressions.
+        assert_eq!(
+            results[0]["partialFingerprints"][SARIF_BASELINE_FINGERPRINT_KEY]
+                .as_str()
+                .unwrap()
+                .len(),
+            32
+        );
+        let supp = results[0]["suppressions"].as_array().expect("suppressions");
+        assert_eq!(supp.len(), 1);
+        assert_eq!(supp[0]["kind"], "external");
+        assert_eq!(supp[0]["status"], "accepted");
+
+        // Second finding is new and has no suppressions array.
+        assert!(results[1].get("suppressions").is_none());
+        assert_eq!(run["properties"]["suppressed_findings"], 1);
+        assert_eq!(run["properties"]["new_findings"], 1);
+        assert_eq!(run["properties"]["effective_verdict"], "LOW_RISK");
     }
 }

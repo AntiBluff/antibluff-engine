@@ -1,7 +1,7 @@
 use crate::cli::{FailOn, ScanArgs};
 use crate::output::emit_reports;
 use antibluff_binary::BinaryScanConfig;
-use antibluff_core::{RiskVerdict, ScanOptions, ScanReport, TargetSpec};
+use antibluff_core::{Baseline, RiskVerdict, ScanOptions, ScanReport, TargetSpec};
 use antibluff_engine::ScanPipeline;
 use antibluff_fetch::FetchConfig;
 use antibluff_llm::agent::AgentConfig;
@@ -18,12 +18,25 @@ pub fn evaluate_fail_on(reports: &[ScanReport], fail_on: Option<FailOn>) -> Opti
     let threshold = fail_on?;
     reports
         .iter()
-        .map(|report| report.verdict)
+        .map(|report| report.effective_score_and_verdict().1)
         .filter(|verdict| threshold.triggered_by(*verdict))
         .max()
 }
 
 pub async fn run_scan(args: ScanArgs) -> Result<u8> {
+    let baseline = match args.baseline.as_deref() {
+        Some(path) => {
+            let loaded = Baseline::from_path(path)?;
+            tracing::info!(
+                "Loaded {} baseline fingerprint(s) from {}",
+                loaded.len(),
+                path.display()
+            );
+            Some(loaded)
+        }
+        None => None,
+    };
+
     let fetch_cfg = FetchConfig {
         force_refresh: args.force_refresh,
         ..FetchConfig::default()
@@ -109,7 +122,18 @@ pub async fn run_scan(args: ScanArgs) -> Result<u8> {
     let mut reports = Vec::new();
     for raw_target in &args.targets {
         let spec = TargetSpec::parse(raw_target)?;
-        let report = pipeline.execute(&spec, &scan_opts).await?;
+        let mut report = pipeline.execute(&spec, &scan_opts).await?;
+        if let Some(ref base) = baseline {
+            let diff = base.apply(&mut report);
+            tracing::info!(
+                "Baseline diff for {}@{}: {} suppressed, {} new (effective verdict: {})",
+                report.resolved_name,
+                report.resolved_version,
+                diff.suppressed_findings,
+                diff.new_findings,
+                diff.effective_verdict
+            );
+        }
         reports.push(report);
     }
 
@@ -119,7 +143,7 @@ pub async fn run_scan(args: ScanArgs) -> Result<u8> {
         let threshold = args.fail_on.expect("evaluated Some threshold");
         let failing_count = reports
             .iter()
-            .filter(|r| threshold.triggered_by(r.verdict))
+            .filter(|r| threshold.triggered_by(r.effective_score_and_verdict().1))
             .count();
         eprintln!(
             "CI gate failed: {failing_count}/{} target(s) met or exceeded --fail-on {} (worst verdict: {worst_verdict})",
@@ -159,6 +183,7 @@ mod tests {
             cve_targets: Vec::new(),
             trusted_provider: None,
             usage: None,
+            suppressions: Vec::new(),
         }
     }
 
@@ -197,5 +222,38 @@ mod tests {
             evaluate_fail_on(&malicious, Some(FailOn::Malicious)),
             Some(RiskVerdict::MaliciousOrCritical)
         );
+    }
+
+    #[test]
+    fn fail_on_excludes_baseline_suppressed_findings() {
+        use antibluff_core::{Confidence, DetectionEngine, Finding, Severity, ThreatCategory};
+
+        let existing = Finding {
+            rule_id: "AST-TAINT-RCE-001".to_string(),
+            title: "Command execution".to_string(),
+            description: "Executes shell command".to_string(),
+            severity: Severity::High,
+            confidence: Confidence::High,
+            category: ThreatCategory::InstallHookExecution,
+            engine: DetectionEngine::AstTaint,
+            file_path: Some("install.js".to_string()),
+            file_kind: None,
+            start_line: Some(4),
+            end_line: Some(4),
+            evidence_snippet: Some("execSync(cmd)".to_string()),
+            cve_ids: Vec::new(),
+            cwe_ids: vec!["CWE-78".to_string()],
+            remediation: None,
+        };
+
+        let mut base_report = report_with_verdict(RiskVerdict::Suspicious);
+        base_report.findings = vec![existing.clone()];
+        let baseline = Baseline::from_reports(&[base_report]);
+
+        let mut current = report_with_verdict(RiskVerdict::Suspicious);
+        current.findings = vec![existing];
+        baseline.apply(&mut current);
+
+        assert_eq!(evaluate_fail_on(&[current], Some(FailOn::Low)), None);
     }
 }

@@ -75,6 +75,7 @@ cargo build --release
 - `-f, --format <terminal|json|sarif>` — Output format (default `terminal`). `sarif` emits a SARIF 2.1.0 document with one run per target; `json` emits an object for 1 target or an array for multiple.
 - `-o, --output <PATH>` — Write report to file (in `terminal` mode, writes pretty JSON array).
 - `--fail-on <low|suspicious|malicious>` — Exit with code `3` if any scanned target reaches or exceeds the specified verdict threshold (reports are still written before exiting).
+- `--baseline <PATH>` — Load known finding fingerprints from a prior JSON `ScanReport` (single or array) or SARIF 2.1.0 report, suppressing matching findings from `--fail-on` gating while recording them in JSON/SARIF `suppressions`.
 - `--no-osv`, `--no-llm`, `--no-ghidra`, `--no-registry-metadata` — Disable individual stages or metadata lookups.
 - `--ghidra-timeout <SECS>` (`ANTIBLUFF_GHIDRA_TIMEOUT_SECS`, default `25`), `--max-ghidra-binaries <N>` (`ANTIBLUFF_MAX_GHIDRA_BINARIES`, default `2`).
 - `--auditor <jev|openai|agent|hybrid>` — Select Stage-4 auditor (overrides `ANTIBLUFF_AUDITOR`).

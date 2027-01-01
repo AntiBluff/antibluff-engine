@@ -53,6 +53,40 @@ pub struct ScanReport {
     /// waited for. Absent (`None`) on reports written before this field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<ScanUsage>,
+    /// Findings matched and suppressed by a CI baseline (`--baseline`). Empty unless
+    /// baseline diffing suppressed at least one finding in this report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suppressions: Vec<SuppressedFinding>,
+}
+
+impl ScanReport {
+    /// Returns the findings in this report that are not suppressed by a CI baseline.
+    #[must_use]
+    pub fn active_findings(&self) -> Vec<&Finding> {
+        if self.suppressions.is_empty() {
+            return self.findings.iter().collect();
+        }
+        let suppressed: std::collections::HashSet<&str> = self
+            .suppressions
+            .iter()
+            .map(|s| s.fingerprint.as_str())
+            .collect();
+        self.findings
+            .iter()
+            .filter(|f| !suppressed.contains(f.fingerprint().as_str()))
+            .collect()
+    }
+
+    /// Deterministic `(risk_score, verdict)` computed strictly from unsuppressed findings.
+    /// When no findings are suppressed, returns `(self.risk_score, self.verdict)` directly.
+    #[must_use]
+    pub fn effective_score_and_verdict(&self) -> (u32, RiskVerdict) {
+        if self.suppressions.is_empty() {
+            return (self.risk_score, self.verdict);
+        }
+        let active: Vec<Finding> = self.active_findings().into_iter().cloned().collect();
+        ScanReport::compute_score_and_verdict(&active)
+    }
 }
 
 /// Live API spend of one auditor across a scan: the requests that were sent to the model's

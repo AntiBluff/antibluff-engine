@@ -86,6 +86,20 @@ pub fn print_terminal_report(report: &ScanReport) {
         "  Risk Score      : {}/100  [{}]",
         report.risk_score, verdict_colored
     );
+    if !report.suppressions.is_empty() {
+        let (eff_score, eff_verdict) = report.effective_score_and_verdict();
+        let new_count = report
+            .findings
+            .len()
+            .saturating_sub(report.suppressions.len());
+        println!(
+            "  Baseline        : {} suppressed, {} new (effective: {}/100 [{}])",
+            report.suppressions.len(),
+            new_count,
+            eff_score,
+            eff_verdict
+        );
+    }
     if !report.timings.is_empty() {
         let line = report
             .timings
@@ -184,6 +198,11 @@ fn print_findings_section(report: &ScanReport) {
         "--- Security & Behavioral Findings ---".bold(),
         report.findings.len()
     );
+    let suppressed_fps: std::collections::HashSet<&str> = report
+        .suppressions
+        .iter()
+        .map(|s| s.fingerprint.as_str())
+        .collect();
     for (idx, f) in report.findings.iter().enumerate() {
         let sev_badge = match f.severity {
             Severity::Critical => format!("[{}]", f.severity).bright_red().bold(),
@@ -191,18 +210,24 @@ fn print_findings_section(report: &ScanReport) {
             Severity::Medium => format!("[{}]", f.severity).yellow().bold(),
             Severity::Low | Severity::Info => format!("[{}]", f.severity).blue().bold(),
         };
+        let suppressed_badge = if suppressed_fps.contains(f.fingerprint().as_str()) {
+            format!(" {}", "[SUPPRESSED: baseline]".dimmed())
+        } else {
+            String::new()
+        };
         let loc = match (&f.file_path, f.start_line) {
             (Some(p), Some(l)) => format!("{p}:{l}"),
             (Some(p), None) => p.clone(),
             _ => report.resolved_name.clone(),
         };
         println!(
-            "\n  {}. {} {} ({}) — {}",
+            "\n  {}. {} {} ({}) — {}{}",
             idx + 1,
             sev_badge,
             f.rule_id.bold(),
             f.engine.to_string().cyan(),
-            f.title.bold()
+            f.title.bold(),
+            suppressed_badge
         );
         println!("     Location   : {}", loc.underline());
         println!(

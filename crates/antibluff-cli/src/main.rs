@@ -53,6 +53,6 @@ async fn run() -> Result<u8> {
             bench::run_bench(action).await?;
             Ok(0)
         }
-        Commands::Scan(args) => scan::run_scan(args).await,
+        Commands::Scan(args) => scan::run_scan(*args).await,
     }
 }

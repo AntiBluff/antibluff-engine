@@ -37,6 +37,7 @@ fn sample_report() -> ScanReport {
             cpu_ms: 512,
             wall_ms: 900,
         }),
+        suppressions: vec![],
     }
 }
 
