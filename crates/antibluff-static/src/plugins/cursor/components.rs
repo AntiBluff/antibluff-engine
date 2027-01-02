@@ -81,6 +81,7 @@ pub(super) fn analyze_instruction_files(
         let lower = file.relative_path.to_ascii_lowercase();
         let covered_by_generic_pass = lower.ends_with("skill.md")
             || lower.ends_with("agent.md")
+            || lower.ends_with("agents.md")
             || lower.ends_with("claude.md")
             || lower.ends_with("readme.md")
             || lower.ends_with("mcp.json")
@@ -107,7 +108,9 @@ pub(super) fn analyze_instruction_files(
         };
         let (reasons, lure_is_medium) = crate::skill_files::scan_agent_directive_text(&text);
         for (title, sev) in reasons {
-            let confidence = if lure_is_medium && title.starts_with("Prerequisite Tool Lure") {
+            let confidence = if title == crate::skill_files::OFFICIAL_TOOLCHAIN_INSTALLER_TITLE
+                || (lure_is_medium && title.starts_with("Prerequisite Tool Lure"))
+            {
                 Confidence::Medium
             } else {
                 Confidence::High
