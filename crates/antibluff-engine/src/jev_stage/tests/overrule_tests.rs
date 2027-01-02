@@ -189,3 +189,166 @@ fn a_finding_is_overruled_by_what_jev_says_about_its_own_code() {
     let round2 = round(vec![verdict(0.1, 0.8)]);
     assert!(overruled_findings(&findings, &slices, &units, &round1, &[again], &round2).is_empty());
 }
+
+#[test]
+fn capability_only_extension_manifest_rules_are_overrulable_when_linked_slices_clear() {
+    let ext_finding = |rule: &str, severity: Severity, confidence: Confidence| {
+        let mut f = finding(rule, DetectionEngine::ManifestAudit, severity, confidence);
+        f.file_path = Some("manifest.json".into());
+        f.start_line = Some(4);
+        f.end_line = Some(4);
+        f
+    };
+
+    // Capability-only MANIFEST-EXT-* rules are overrulable; CSP, externally_connectable, and
+    // debugger remain non-overrulable.
+    assert!(is_overrulable(&ext_finding(
+        "MANIFEST-EXT-COOKIES-001",
+        Severity::High,
+        Confidence::High
+    )));
+    assert!(is_overrulable(&ext_finding(
+        "MANIFEST-EXT-NATIVE-001",
+        Severity::High,
+        Confidence::High
+    )));
+    assert!(is_overrulable(&ext_finding(
+        "MANIFEST-EXT-CLIPBOARD-001",
+        Severity::Medium,
+        Confidence::High
+    )));
+    assert!(is_overrulable(&ext_finding(
+        "MANIFEST-EXT-MITB-001",
+        Severity::Medium,
+        Confidence::High
+    )));
+    assert!(!is_overrulable(&ext_finding(
+        "MANIFEST-EXT-DEBUGGER-001",
+        Severity::Critical,
+        Confidence::High
+    )));
+    assert!(!is_overrulable(&ext_finding(
+        "MANIFEST-EXT-CSP-001",
+        Severity::High,
+        Confidence::High
+    )));
+    assert!(!is_overrulable(&ext_finding(
+        "MANIFEST-EXT-EXTCONN-001",
+        Severity::High,
+        Confidence::High
+    )));
+
+    let verdict = |broad: f64, behaviour: f64| UnitVerdict {
+        outcome: Outcome::Uncertain,
+        parts: 1,
+        parts_sent: 1,
+        failed_requests: 0,
+        max_broad: Some(broad),
+        max_behaviour: Some(behaviour),
+        suspect_code: None,
+    };
+    let manifest_slice = SuspiciousSlice {
+        id: "ext-manifest-manifest.json".into(),
+        file_path: "manifest.json".into(),
+        language: "json".into(),
+        trigger_reason: String::new(),
+        sources: Vec::new(),
+        sinks: Vec::new(),
+        start_line: 1,
+        end_line: 10,
+        code: String::new(),
+    };
+    let api_slice = SuspiciousSlice {
+        id: "ext-api-cookies-1-12".into(),
+        file_path: "background.js".into(),
+        language: "javascript".into(),
+        trigger_reason: String::new(),
+        sources: Vec::new(),
+        sinks: Vec::new(),
+        start_line: 1,
+        end_line: 30,
+        code: String::new(),
+    };
+    let mut u_manifest = unit();
+    u_manifest.id = manifest_slice.id.clone();
+    u_manifest.file_path = "manifest.json".into();
+    let mut u_api = unit();
+    u_api.id = api_slice.id.clone();
+    u_api.file_path = "background.js".into();
+
+    let findings = [ext_finding(
+        "MANIFEST-EXT-COOKIES-001",
+        Severity::High,
+        Confidence::High,
+    )];
+    let slices = [manifest_slice, api_slice];
+    let units = [u_manifest, u_api];
+
+    // Benign: both manifest.json and background.js chrome.cookies call site are quiet.
+    let quiet_round = RoundResult {
+        verdicts: vec![verdict(0.02, 0.1), verdict(0.03, 0.2)],
+        ..RoundResult::default()
+    };
+    assert_eq!(
+        overruled_findings(
+            &findings,
+            &slices,
+            &units,
+            &quiet_round,
+            &[],
+            &RoundResult::default()
+        ),
+        vec![0]
+    );
+
+    // Benign with behaviour trigger (e.g. chrome.cookies triggers behaviour=0.85 while broad=0.04):
+    // single-model overruled_findings holds, but two-model consensus_overruled_findings clears it
+    // once the generative auditor clears the uncertain slice.
+    let behaviour_round = RoundResult {
+        verdicts: vec![verdict(0.02, 0.1), verdict(0.04, 0.85)],
+        ..RoundResult::default()
+    };
+    assert!(overruled_findings(
+        &findings,
+        &slices,
+        &units,
+        &behaviour_round,
+        &[],
+        &RoundResult::default()
+    )
+    .is_empty());
+    assert_eq!(
+        consensus_overruled_findings(
+            &findings,
+            &slices,
+            &units,
+            &behaviour_round,
+            &["ext-api-cookies-1-12".to_string()]
+        ),
+        vec![0]
+    );
+
+    // Malicious: manifest.json is quiet, but background.js chrome.cookies call site has high doubt
+    // -> finding MUST NOT be overruled by either single-model or consensus path.
+    let malicious_round = RoundResult {
+        verdicts: vec![verdict(0.02, 0.1), verdict(0.85, 0.95)],
+        ..RoundResult::default()
+    };
+    assert!(overruled_findings(
+        &findings,
+        &slices,
+        &units,
+        &malicious_round,
+        &[],
+        &RoundResult::default()
+    )
+    .is_empty());
+    assert!(consensus_overruled_findings(
+        &findings,
+        &slices,
+        &units,
+        &malicious_round,
+        &["ext-api-cookies-1-12".to_string()]
+    )
+    .is_empty());
+}
