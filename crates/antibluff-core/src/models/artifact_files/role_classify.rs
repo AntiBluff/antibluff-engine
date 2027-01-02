@@ -127,6 +127,7 @@ fn is_package_metadata(kind: FileKind, fname: &str) -> bool {
 fn is_ai_skill_doc(lower: &str, fname: &str) -> bool {
     fname == "skill.md"
         || fname == "agent.md"
+        || fname == "agents.md"
         || fname == "claude.md"
         || (fname.ends_with(".md")
             && (lower.contains("/rules/")

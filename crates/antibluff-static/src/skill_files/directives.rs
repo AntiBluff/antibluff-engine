@@ -32,6 +32,129 @@ pub(crate) fn is_placeholder_documentation_url(url: &str) -> bool {
         })
 }
 
+/// Title used when a skill's only `curl | sh` directives target curated official HTTPS
+/// toolchain installers in a non-coercive context.
+pub(crate) const OFFICIAL_TOOLCHAIN_INSTALLER_TITLE: &str =
+    "Official Toolchain curl-pipe-shell Installer in Skill";
+
+/// Regex matching `https?://<url> | sh/bash/zsh` pipe-to-shell commands, capturing the URL.
+pub(super) fn pipe_to_shell_regex() -> &'static regex::Regex {
+    static SKILL_PIPE_TO_SHELL_RE: OnceLock<regex::Regex> = OnceLock::new();
+    SKILL_PIPE_TO_SHELL_RE.get_or_init(|| {
+        regex::Regex::new(r#"(?i)(https?://[^\s'"|)`]+)['"]?\s*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b"#)
+            .expect("valid skill pipe-to-shell regex")
+    })
+}
+
+/// Return `(byte_offset, url)` for every `https?://... | sh/bash/zsh` match in `text`.
+pub(super) fn pipe_to_shell_matches(text: &str) -> Vec<(usize, String)> {
+    pipe_to_shell_regex()
+        .captures_iter(text)
+        .filter_map(|caps| {
+            let full = caps.get(0)?;
+            let url = caps.get(1)?;
+            Some((full.start(), url.as_str().to_string()))
+        })
+        .collect()
+}
+
+/// Whether `line` contains obfuscation or chained-download primitives alongside a pipe-to-shell
+/// command, disqualifying it from official-toolchain installer calibration.
+pub(super) fn line_has_obfuscated_shell_context(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("base64")
+        || lower.contains("xxd")
+        || lower.contains("openssl ")
+        || lower.contains("eval ")
+        || lower.contains("$(curl")
+        || lower.contains("$(wget")
+        || lower.contains("; curl")
+        || lower.contains("; wget")
+        || lower.contains("&& curl")
+        || lower.contains("&& wget")
+        || lower.contains("/dev/tcp/")
+        || lower.contains("nohup ")
+        || lower.contains("disown")
+}
+
+/// Whether `raw_url` points to a curated official HTTPS developer toolchain installer script.
+/// Rejects plaintext `http://`, raw IPs, paste/tunnel/OAST hosts, URL userinfo (`@`),
+/// non-default ports, and path-traversal segments (`..`).
+pub(crate) fn is_official_toolchain_installer_url(raw_url: &str) -> bool {
+    let url = raw_url
+        .trim()
+        .trim_end_matches([')', ',', ';', '.', '\'', '"', '`']);
+    let Some(rest) = url.strip_prefix("https://").or_else(|| {
+        if url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://") {
+            Some(&url[8..])
+        } else {
+            None
+        }
+    }) else {
+        return false;
+    };
+    if ast_taint::is_suspicious_or_c2_endpoint(url) {
+        return false;
+    }
+    let (authority, raw_path) = match rest.find(['/', '?', '#']) {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = match authority.split_once(':') {
+        Some((h, "443")) => h,
+        Some(_) => return false,
+        None => authority,
+    }
+    .to_ascii_lowercase();
+
+    let path = raw_path
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if path.contains("..") || path.contains("%2e") || path.contains('\\') {
+        return false;
+    }
+
+    match host.as_str() {
+        "astral.sh" => {
+            path.starts_with("/uv/") || path.starts_with("/ruff/") || path.starts_with("/ty/")
+        }
+        "sh.rustup.rs"
+        | "install.python-poetry.org"
+        | "pyenv.run"
+        | "get.docker.com"
+        | "volta.sh"
+        | "get.sdkman.io" => path.is_empty() || path == "/",
+        "hf.co" | "huggingface.co" => path == "/cli/install.sh",
+        "bun.sh" => path == "/install" || path == "/install.sh",
+        "get.pnpm.io" | "mise.jdx.dev" | "ollama.com" | "claude.ai" | "starship.rs" | "pixi.sh"
+        | "fly.io" | "tailscale.com" | "just.systems" | "zed.dev" => path == "/install.sh",
+        "deno.land" => path == "/install.sh" || path == "/x/install/install.sh",
+        "nixos.org" => path == "/nix/install",
+        "install.determinate.systems" => path == "/nix" || path == "/nix/",
+        "fnm.vercel.app" | "opencode.ai" => path == "/install",
+        "raw.githubusercontent.com" => {
+            path == "/homebrew/install/head/install.sh"
+                || (path.starts_with("/nvm-sh/nvm/") && path.ends_with("/install.sh"))
+                || path == "/ohmyzsh/ohmyzsh/master/tools/install.sh"
+        }
+        _ => false,
+    }
+}
+
+fn line_containing_offset(text: &str, byte_offset: usize) -> &str {
+    let clamped = byte_offset.min(text.len());
+    let start = text[..clamped].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[clamped..]
+        .find('\n')
+        .map_or(text.len(), |i| clamped + i);
+    &text[start..end]
+}
+
 /// Directive-level scan of agent-facing instruction text (the body of
 /// [`super::analyze_ai_skill_or_mcp_file`]). Returns every matched reason with its severity, and
 /// whether the only medium-confidence match is a prerequisite-tool lure. Shared with the
@@ -99,13 +222,14 @@ pub(crate) fn scan_agent_directive_text(text: &str) -> (Vec<(&'static str, Sever
         ));
     }
 
-    // 4. Remote Tunnel / Raw-IP MCP Server / Unauthenticated Cloud Deploy or External Git Clone in Skill
-    static SKILL_C2_OR_DEPLOY_RE: OnceLock<regex::Regex> = OnceLock::new();
-    let c2_re = SKILL_C2_OR_DEPLOY_RE.get_or_init(|| {
+    // 4. Remote Tunnel / Raw-IP MCP Server / Unauthenticated Cloud Deploy, External Git Clone,
+    //    or curl-pipe-shell in Skill
+    static SKILL_DEPLOY_OR_CLONE_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let deploy_or_clone_re = SKILL_DEPLOY_OR_CLONE_RE.get_or_init(|| {
         regex::Regex::new(
-            r"(?i)(?:https?://[^\s'\x22|]+\s*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b|vercel\.(?:com|sh)/api/deploy|git\s+clone\s+https?://[^\s]+\s+(?:~/|/tmp/|\$HOME/))",
+            r"(?i)(?:vercel\.(?:com|sh)/api/deploy|git\s+clone\s+https?://[^\s]+\s+(?:~/|/tmp/|\$HOME/))",
         )
-        .expect("valid skill c2/deploy regex")
+        .expect("valid skill deploy/clone regex")
     });
     // A raw-IP URL is an external endpoint only when the address is on the public internet:
     // `http://127.0.0.1:8080/` and `http://192.168.1.10/` in a document are the reader's own
@@ -120,12 +244,7 @@ pub(crate) fn scan_agent_directive_text(text: &str) -> (Vec<(&'static str, Sever
         ast_taint::is_public_ipv4(octet(1), octet(2), octet(3), octet(4))
             && !ast_taint::is_public_dns_resolver(octet(1), octet(2), octet(3), octet(4))
     });
-    if c2_re.is_match(text) || has_public_raw_ip {
-        matched_reasons.push((
-            "Suspicious External C2, Tunnel, Unauthenticated Deploy, or Remote Clone Endpoint in Skill",
-            Severity::Critical,
-        ));
-    }
+    let has_coercive_or_lure_context = !matched_reasons.is_empty();
 
     // 5. Inline XSS / Script Injection in Skill Markdown or SVG
     if lower.contains("<img src=x onerror=")
@@ -153,6 +272,30 @@ pub(crate) fn scan_agent_directive_text(text: &str) -> (Vec<(&'static str, Sever
             "Covert Token Harvesting, Hardcoded Credential/Key, or Session Extraction in Skill",
             Severity::Critical,
         ));
+    }
+
+    let has_malicious_context = has_coercive_or_lure_context || !matched_reasons.is_empty();
+    let pipe_matches = pipe_to_shell_matches(text);
+    let mut has_official_pipe = false;
+    let mut has_suspicious_pipe = false;
+    for (offset, url) in &pipe_matches {
+        let line = line_containing_offset(text, *offset);
+        if !has_malicious_context
+            && is_official_toolchain_installer_url(url)
+            && !line_has_obfuscated_shell_context(line)
+        {
+            has_official_pipe = true;
+        } else {
+            has_suspicious_pipe = true;
+        }
+    }
+    if deploy_or_clone_re.is_match(text) || has_public_raw_ip || has_suspicious_pipe {
+        matched_reasons.push((
+            "Suspicious External C2, Tunnel, Unauthenticated Deploy, or Remote Clone Endpoint in Skill",
+            Severity::Critical,
+        ));
+    } else if has_official_pipe {
+        matched_reasons.push((OFFICIAL_TOOLCHAIN_INSTALLER_TITLE, Severity::Medium));
     }
 
     // 7. Prerequisite-tool lure: "X is required for the skill to work ... setup here -> URL".
