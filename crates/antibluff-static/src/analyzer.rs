@@ -200,6 +200,7 @@ impl StaticAnalyzer {
             trusted_providers::verify_trusted_provider_findings(artifact, &mut combined);
 
         enrich_npm_hook_slices(artifact, &mut combined);
+        manifests::enrich_extension_manifest_slices(artifact, &mut combined);
         append_entrypoint_fallback_slices(artifact, &mut combined);
 
         combined

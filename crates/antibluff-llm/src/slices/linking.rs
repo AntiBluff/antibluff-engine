@@ -12,8 +12,12 @@ pub fn finding_linked_to_slice(f: &Finding, slice: &SuspiciousSlice) -> bool {
     if !same_file(fp, &slice.file_path) {
         // A manifest lifecycle-hook finding lives on package.json, but the code it describes is
         // the hook script. When the auditor reviewed that script, it reviewed this hook.
-        return f.rule_id.starts_with("MANIFEST-NPM-HOOK")
-            && hook_finding_runs_slice_file(f, slice);
+        if f.rule_id.starts_with("MANIFEST-NPM-HOOK") && hook_finding_runs_slice_file(f, slice) {
+            return true;
+        }
+        // Capability-only browser-extension manifest findings live on manifest.json, while
+        // the call sites that exercise those permissions live in the extension's JS/TS files.
+        return ext_manifest_finding_matches_api_slice(f, slice);
     }
     match (f.start_line, f.end_line) {
         (Some(s), Some(e)) => s <= slice.end_line && e >= slice.start_line,
@@ -46,6 +50,21 @@ pub(crate) fn same_file(a: &str, b: &str) -> bool {
     let na = a.trim_start_matches("./").trim_start_matches('/');
     let nb = b.trim_start_matches("./").trim_start_matches('/');
     na == nb || na.ends_with(nb) || nb.ends_with(na)
+}
+
+fn ext_manifest_finding_matches_api_slice(f: &Finding, slice: &SuspiciousSlice) -> bool {
+    if !slice.id.starts_with("ext-api-") {
+        return false;
+    }
+    let (id_prefix, source_tag) = match f.rule_id.as_str() {
+        "MANIFEST-EXT-COOKIES-001" => ("ext-api-cookies-", "manifest:cookies+<all_urls>"),
+        "MANIFEST-EXT-NATIVE-001" => ("ext-api-native-", "manifest:nativeMessaging"),
+        "MANIFEST-EXT-CLIPBOARD-001" => ("ext-api-clipboard-", "manifest:clipboardRead"),
+        "MANIFEST-EXT-DEBUGGER-001" => ("ext-api-debugger-", "manifest:debugger"),
+        "MANIFEST-EXT-MITB-001" => ("ext-api-mitb-", "manifest:network-interception"),
+        _ => return false,
+    };
+    slice.id.starts_with(id_prefix) || slice.sources.iter().any(|s| s == source_tag)
 }
 
 /// Rank slices so the ones that drive the verdict are audited first: slices linked to the most
@@ -122,4 +141,55 @@ pub fn apply_benign_vetoes(
         }
     }
     downgraded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use antibluff_core::{Severity, ThreatCategory};
+
+    #[test]
+    fn extension_manifest_findings_link_to_matching_api_slices() {
+        let cookies_finding = Finding {
+            rule_id: "MANIFEST-EXT-COOKIES-001".into(),
+            title: "Cookies".into(),
+            description: String::new(),
+            severity: Severity::High,
+            confidence: Confidence::High,
+            category: ThreatCategory::CredentialExfiltration,
+            engine: DetectionEngine::ManifestAudit,
+            file_path: Some("manifest.json".into()),
+            file_kind: None,
+            start_line: Some(5),
+            end_line: Some(5),
+            evidence_snippet: None,
+            cve_ids: vec![],
+            cwe_ids: vec![],
+            remediation: None,
+        };
+        let cookies_slice = SuspiciousSlice {
+            id: "ext-api-cookies-0-12".into(),
+            file_path: "background.js".into(),
+            language: "javascript".into(),
+            trigger_reason: String::new(),
+            sources: vec![],
+            sinks: vec![],
+            start_line: 1,
+            end_line: 25,
+            code: String::new(),
+        };
+        let native_slice = SuspiciousSlice {
+            id: "ext-api-native-1-4".into(),
+            file_path: "bridge.js".into(),
+            language: "javascript".into(),
+            trigger_reason: String::new(),
+            sources: vec![],
+            sinks: vec![],
+            start_line: 1,
+            end_line: 20,
+            code: String::new(),
+        };
+        assert!(finding_linked_to_slice(&cookies_finding, &cookies_slice));
+        assert!(!finding_linked_to_slice(&cookies_finding, &native_slice));
+    }
 }

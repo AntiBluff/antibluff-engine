@@ -33,12 +33,26 @@ pub(super) fn unconditionally_blocked(findings: &[Finding]) -> bool {
     blocks(&hypothetical)
 }
 
+/// Capability-only browser-extension manifest rules (`cookies`, `nativeMessaging`,
+/// `clipboardRead`, network interception/proxy) that emit focused `manifest.json` + JS call-site
+/// slices so Stage 4 can corroborate or clear them after reading the extension code.
+pub(super) fn is_overrulable_extension_capability(finding: &Finding) -> bool {
+    finding.engine == DetectionEngine::ManifestAudit
+        && matches!(
+            finding.rule_id.as_str(),
+            "MANIFEST-EXT-COOKIES-001"
+                | "MANIFEST-EXT-NATIVE-001"
+                | "MANIFEST-EXT-CLIPBOARD-001"
+                | "MANIFEST-EXT-MITB-001"
+        )
+}
+
 /// A heuristic finding about code that Jev may overrule: MEDIUM or worse and not already
-/// lowered, raised by a pattern engine (taint, de-obfuscation, signatures) or a code-level
+/// lowered, raised by a pattern engine (taint, de-obfuscation, signatures), a code-level
 /// capability manifest rule (e.g. `DangerousPermission` on a JS/TS plugin bundle that emits
-/// a slice for Jev to read) on a text file, and not a hard indicator. Pure manifest JSON,
-/// binary, advisory and provenance findings say nothing Jev can check by reading code, so
-/// they are never overruled.
+/// a slice for Jev to read), or a capability-only browser-extension permission rule paired with
+/// Stage-4 slices, and not a hard indicator. Binary, advisory, provenance, CSP/vulnerability, and
+/// non-capability manifest findings are never overruled.
 pub(super) fn is_overrulable(finding: &Finding) -> bool {
     let is_code_capability_manifest_rule = finding.engine == DetectionEngine::ManifestAudit
         && finding.category == ThreatCategory::DangerousPermission
@@ -58,7 +72,8 @@ pub(super) fn is_overrulable(finding: &Finding) -> bool {
             DetectionEngine::AstTaint
                 | DetectionEngine::Deobfuscator
                 | DetectionEngine::YaraSignature
-        ) || is_code_capability_manifest_rule)
+        ) || is_code_capability_manifest_rule
+            || is_overrulable_extension_capability(finding))
         && !antibluff_core::is_hard_invariant(finding)
         && !strips_quarantine(finding)
         && !(finding.rule_id == "YARA-EXFIL-001" && finding.confidence >= Confidence::High)
@@ -203,7 +218,10 @@ pub(super) fn consensus_overruled_findings(
         .iter()
         .enumerate()
         .filter(|(_, finding)| {
-            if !is_overrulable(finding) || finding.confidence != Confidence::Medium {
+            if !is_overrulable(finding)
+                || (finding.confidence != Confidence::Medium
+                    && !is_overrulable_extension_capability(finding))
+            {
                 return false;
             }
             let mut linked = 0;
@@ -212,7 +230,8 @@ pub(super) fn consensus_overruled_findings(
                 if antibluff_llm::finding_linked_to_slice(finding, slice) {
                     linked += 1;
                     let llm_audited_clean = preferred_ids.contains(&unit.id);
-                    agreed_benign &= is_undoubted(unit, verdict) && llm_audited_clean;
+                    agreed_benign &= is_quiet(unit, verdict)
+                        || (is_undoubted(unit, verdict) && llm_audited_clean);
                 }
             }
             linked > 0 && agreed_benign
